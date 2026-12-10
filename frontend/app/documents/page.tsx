@@ -21,6 +21,13 @@ export default function DocumentsPage() {
   const [statusFilter, setStatusFilter] = useState<DocumentStatus | ''>('');
   const [sortBy, setSortBy] = useState<'createdAt' | 'filename' | 'fileSize' | 'version'>('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 10,
+    total: 0,
+    totalPages: 1,
+  });
 
   const [versionTarget, setVersionTarget] = useState<DocumentItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DocumentItem | null>(null);
@@ -33,14 +40,21 @@ export default function DocumentsPage() {
         status: statusFilter,
         sortBy,
         sortOrder,
+        page,
+        limit: 10,
       });
       setDocuments(res.documents);
+      setPagination(res.pagination);
       setError(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load documents.');
     } finally {
       setLoading(false);
     }
+  }, [search, statusFilter, sortBy, sortOrder, page]);
+
+  useEffect(() => {
+    setPage(1);
   }, [search, statusFilter, sortBy, sortOrder]);
 
   useEffect(() => {
@@ -53,7 +67,10 @@ export default function DocumentsPage() {
       (d) => d.status === 'UPLOADED' || d.status === 'PROCESSING'
     );
     if (!hasPending) return;
-    const timer = setInterval(() => void fetchDocuments(), 3000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void fetchDocuments();
+    }, 3000);
     return () => clearInterval(timer);
   }, [documents, fetchDocuments]);
 
@@ -129,6 +146,8 @@ export default function DocumentsPage() {
               initialPage: 1,
             })
           }
+          pagination={pagination}
+          onPageChange={setPage}
         />
       </div>
 

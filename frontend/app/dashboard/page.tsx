@@ -78,10 +78,11 @@ export default function DashboardPage() {
     void fetchConversations();
   }, [fetchConversations]);
 
-  // Auto-refresh while any document is still processing
+  // Auto-refresh while any document is still processing (pauses in hidden tabs)
   useEffect(() => {
     if (stats.processing === 0) return;
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void fetchDocuments();
     }, 3000);
     return () => clearInterval(interval);

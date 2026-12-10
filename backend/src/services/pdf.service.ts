@@ -211,44 +211,49 @@ export class PdfJsExtractor implements PdfExtractor {
 
       for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
         const page = await doc.getPage(pageNumber);
-        const textContent = await page.getTextContent();
+        try {
+          const textContent = await page.getTextContent();
 
-        const positioned: PositionedTextItem[] = [];
-        for (const rawItem of textContent.items) {
-          if ('str' in rawItem && typeof rawItem.str === 'string') {
-            const transform = rawItem.transform as number[] | undefined;
-            const x = Array.isArray(transform) ? Number(transform[4] ?? 0) : 0;
-            const y = Array.isArray(transform) ? Number(transform[5] ?? 0) : 0;
-            const fontSize = Array.isArray(transform)
-              ? Math.hypot(Number(transform[0] ?? 0), Number(transform[1] ?? 0)) ||
-                Math.hypot(Number(transform[2] ?? 0), Number(transform[3] ?? 0))
-              : 11;
+          const positioned: PositionedTextItem[] = [];
+          for (const rawItem of textContent.items) {
+            if ('str' in rawItem && typeof rawItem.str === 'string') {
+              const transform = rawItem.transform as number[] | undefined;
+              const x = Array.isArray(transform) ? Number(transform[4] ?? 0) : 0;
+              const y = Array.isArray(transform) ? Number(transform[5] ?? 0) : 0;
+              const fontSize = Array.isArray(transform)
+                ? Math.hypot(Number(transform[0] ?? 0), Number(transform[1] ?? 0)) ||
+                  Math.hypot(Number(transform[2] ?? 0), Number(transform[3] ?? 0))
+                : 11;
 
-            positioned.push({
-              str: rawItem.str,
-              x,
-              y,
-              width: typeof rawItem.width === 'number' ? rawItem.width : 0,
-              fontSize,
-              hasEOL: rawItem.hasEOL,
-            });
+              positioned.push({
+                str: rawItem.str,
+                x,
+                y,
+                width: typeof rawItem.width === 'number' ? rawItem.width : 0,
+                fontSize,
+                hasEOL: rawItem.hasEOL,
+              });
+            }
           }
-        }
 
-        const reconstructed = reconstructPage(positioned);
-        const isEmpty = reconstructed.text.length === 0;
-        if (isEmpty) {
-          emptyPages.push(pageNumber);
-        }
+          const reconstructed = reconstructPage(positioned);
+          const isEmpty = reconstructed.text.length === 0;
+          if (isEmpty) {
+            emptyPages.push(pageNumber);
+          }
 
-        totalCharacters += reconstructed.text.length;
-        pages.push({
-          pageNumber,
-          text: reconstructed.text,
-          isEmpty,
-          hasTable: reconstructed.hasTable,
-          headings: reconstructed.headings,
-        });
+          totalCharacters += reconstructed.text.length;
+          pages.push({
+            pageNumber,
+            text: reconstructed.text,
+            isEmpty,
+            hasTable: reconstructed.hasTable,
+            headings: reconstructed.headings,
+          });
+        } finally {
+          // Release PDF.js internal page buffers immediately for large-document memory efficiency
+          page.cleanup();
+        }
       }
 
       if (totalCharacters === 0) {

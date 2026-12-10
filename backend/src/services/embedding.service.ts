@@ -88,6 +88,10 @@ export class GeminiEmbeddingService implements EmbeddingProvider {
   private readonly model: string;
   private readonly dimensions: number;
   private readonly timeoutMs: number;
+  // Short-lived bounded cache for repeated RETRIEVAL_QUERY strings to avoid duplicate API calls
+  private readonly queryCache = new Map<string, { vector: number[]; expiresAt: number }>();
+  private readonly queryCacheTtlMs = 60_000;
+  private readonly queryCacheMaxEntries = 100;
 
   constructor(options?: {
     apiKey?: string;
@@ -117,7 +121,28 @@ export class GeminiEmbeddingService implements EmbeddingProvider {
   }
 
   async embedText(text: string, taskType: EmbeddingTaskType): Promise<number[]> {
-    const [vector] = await this.embedBatch([text], taskType);
+    const normalized = text.trim();
+    if (taskType === 'RETRIEVAL_QUERY') {
+      const cached = this.queryCache.get(normalized);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.vector;
+      }
+      if (cached) this.queryCache.delete(normalized);
+    }
+
+    const [vector] = await this.embedBatch([normalized], taskType);
+
+    if (taskType === 'RETRIEVAL_QUERY') {
+      if (this.queryCache.size >= this.queryCacheMaxEntries) {
+        const oldestKey = this.queryCache.keys().next().value;
+        if (oldestKey !== undefined) this.queryCache.delete(oldestKey);
+      }
+      this.queryCache.set(normalized, {
+        vector,
+        expiresAt: Date.now() + this.queryCacheTtlMs,
+      });
+    }
+
     return vector;
   }
 
