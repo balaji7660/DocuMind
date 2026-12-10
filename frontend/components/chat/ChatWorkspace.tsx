@@ -43,17 +43,22 @@ export function ChatWorkspace() {
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [geminiConfigured, setGeminiConfigured] = useState<boolean>(true);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const loadSidebarData = useCallback(async () => {
     try {
-      const [convRes, docsRes] = await Promise.all([
+      const [convRes, docsRes, healthRes] = await Promise.all([
         api.chat.listConversations(),
         api.documents.list({ status: 'COMPLETED', limit: 100 }),
+        api.health.check(),
       ]);
       setConversations(convRes.conversations);
       setDocuments(docsRes.documents);
+      if (healthRes) {
+        setGeminiConfigured(healthRes.services.geminiConfigured);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load workspace data.');
     } finally {
@@ -320,6 +325,16 @@ export function ChatWorkspace() {
               : `${documents.length} active doc${documents.length === 1 ? '' : 's'} available`}
           </span>
         </div>
+
+        {/* Gemini Configuration Banner (honest alert if API key is missing) */}
+        {!geminiConfigured && (
+          <div className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-xs text-amber-900">
+            <strong>Google Gemini API key not configured:</strong> Set{' '}
+            <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">GEMINI_API_KEY</code> in
+            your backend <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">.env</code>{' '}
+            file to enable document embeddings and grounded AI answers.
+          </div>
+        )}
 
         {/* Message Feed */}
         <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">

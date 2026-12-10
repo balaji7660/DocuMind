@@ -18,31 +18,40 @@ export class PrismaChunkRepository implements ChunkRepository {
     documentId: string,
     chunks: DocumentChunkInput[]
   ): Promise<void> {
-    await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`DELETE FROM document_chunks WHERE document_id = ${documentId}::uuid`;
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`DELETE FROM document_chunks WHERE document_id = ${documentId}::uuid`;
 
-      for (const chunk of chunks) {
-        const chunkId = crypto.randomUUID();
-        const vectorLiteral = formatVectorLiteral(chunk.embedding);
-        await tx.$executeRaw`
-          INSERT INTO document_chunks (
-            id, user_id, document_id, document_version,
-            page_number, chunk_index, content, token_count, embedding, created_at
-          ) VALUES (
-            ${chunkId}::uuid,
-            ${chunk.userId}::uuid,
-            ${chunk.documentId}::uuid,
-            ${chunk.documentVersion},
-            ${chunk.pageNumber},
-            ${chunk.chunkIndex},
-            ${chunk.content},
-            ${chunk.tokenCount},
-            ${vectorLiteral}::vector,
-            NOW()
-          )
-        `;
-      }
-    });
+        const INSERT_BATCH_SIZE = 25;
+        for (let i = 0; i < chunks.length; i += INSERT_BATCH_SIZE) {
+          const batch = chunks.slice(i, i + INSERT_BATCH_SIZE);
+          const valueClauses = batch.map((chunk) => {
+            const chunkId = crypto.randomUUID();
+            const vectorLiteral = formatVectorLiteral(chunk.embedding);
+            return Prisma.sql`(
+              ${chunkId}::uuid,
+              ${chunk.userId}::uuid,
+              ${chunk.documentId}::uuid,
+              ${chunk.documentVersion},
+              ${chunk.pageNumber},
+              ${chunk.chunkIndex},
+              ${chunk.content},
+              ${chunk.tokenCount},
+              ${vectorLiteral}::vector,
+              NOW()
+            )`;
+          });
+
+          await tx.$executeRaw`
+            INSERT INTO document_chunks (
+              id, user_id, document_id, document_version,
+              page_number, chunk_index, content, token_count, embedding, created_at
+            ) VALUES ${Prisma.join(valueClauses)}
+          `;
+        }
+      },
+      { maxWait: 10000, timeout: 60000 }
+    );
   }
 
   async countByDocumentId(documentId: string): Promise<number> {
@@ -62,7 +71,10 @@ export class PrismaChunkRepository implements ChunkRepository {
     const hasDocFilter = Boolean(params.documentIds && params.documentIds.length > 0);
 
     const docFilterSql = hasDocFilter
-      ? Prisma.sql`AND (d.id = ANY(${params.documentIds!}::uuid[]) OR d.logical_document_id = ANY(${params.documentIds!}::uuid[]))`
+      ? Prisma.sql`AND (
+          d.id IN (${Prisma.join(params.documentIds!.map((id) => Prisma.sql`${id}::uuid`))})
+          OR d.logical_document_id IN (${Prisma.join(params.documentIds!.map((id) => Prisma.sql`${id}::uuid`))})
+        )`
       : Prisma.empty;
 
     const rows = await prisma.$queryRaw<

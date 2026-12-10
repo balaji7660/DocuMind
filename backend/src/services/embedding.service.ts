@@ -35,6 +35,23 @@ function isRetryableError(error: unknown): boolean {
   );
 }
 
+function isInvalidApiKeyError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  const status = (error as { status?: number })?.status;
+  return (
+    status === 401 ||
+    status === 403 ||
+    message.includes('api_key_invalid') ||
+    message.includes('api key not valid') ||
+    message.includes('permission_denied')
+  );
+}
+
+function isTimeoutError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return message.includes('timed out') || message.includes('timeout');
+}
+
 function isQuotaError(error: unknown): boolean {
   const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   const status = (error as { status?: number })?.status;
@@ -189,11 +206,27 @@ export class GeminiEmbeddingService implements EmbeddingProvider {
       error: lastError instanceof Error ? lastError.message : String(lastError),
     });
 
+    if (isInvalidApiKeyError(lastError)) {
+      throw new ExternalServiceError(
+        'Google Gemini API key is invalid or unauthorized. Please verify GEMINI_API_KEY in your .env file.',
+        502,
+        'GEMINI_INVALID_API_KEY'
+      );
+    }
+
     if (isQuotaError(lastError)) {
       throw new ExternalServiceError(
         'Gemini API embedding quota or rate limit exceeded. Please wait briefly or verify your API key quota.',
         429,
         'GEMINI_QUOTA_EXCEEDED'
+      );
+    }
+
+    if (isTimeoutError(lastError)) {
+      throw new ExternalServiceError(
+        'Embedding generation timed out while contacting Google Gemini. Please try again.',
+        504,
+        'GEMINI_TIMEOUT'
       );
     }
 

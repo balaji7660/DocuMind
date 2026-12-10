@@ -29,6 +29,23 @@ function isRetryableGeminiError(error: unknown): boolean {
   );
 }
 
+function isInvalidApiKeyError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  const status = (error as { status?: number })?.status;
+  return (
+    status === 401 ||
+    status === 403 ||
+    message.includes('api_key_invalid') ||
+    message.includes('api key not valid') ||
+    message.includes('permission_denied')
+  );
+}
+
+function isTimeoutError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return message.includes('timed out') || message.includes('timeout');
+}
+
 function isQuotaExceededError(error: unknown): boolean {
   const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   const status = (error as { status?: number })?.status;
@@ -156,11 +173,27 @@ export class GeminiService implements TextGenerationProvider {
       error: lastError instanceof Error ? lastError.message : String(lastError),
     });
 
+    if (isInvalidApiKeyError(lastError)) {
+      throw new ExternalServiceError(
+        'Google Gemini API key is invalid or unauthorized. Please verify GEMINI_API_KEY in your .env file.',
+        502,
+        'GEMINI_INVALID_API_KEY'
+      );
+    }
+
     if (isQuotaExceededError(lastError)) {
       throw new ExternalServiceError(
         'Gemini API free-tier rate limit or quota has been exceeded. Please wait briefly or check your Google AI Studio quota.',
         429,
         'GEMINI_QUOTA_EXCEEDED'
+      );
+    }
+
+    if (isTimeoutError(lastError)) {
+      throw new ExternalServiceError(
+        'The AI service timed out while generating an answer. Please try again.',
+        504,
+        'GEMINI_TIMEOUT'
       );
     }
 

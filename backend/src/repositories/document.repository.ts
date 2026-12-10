@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database.js';
 import type {
   DocumentChunkInput,
@@ -207,74 +207,83 @@ export class PrismaDocumentRepository implements DocumentRepository {
     pageCount: number;
     chunks: DocumentChunkInput[];
   }): Promise<DocumentRecord> {
-    return prisma.$transaction(async (tx) => {
-      // 1. Delete any stale chunks for the target document (e.g., on retry)
-      await tx.$executeRaw`
-        DELETE FROM document_chunks
-        WHERE document_id = ${params.documentId}::uuid
-          AND user_id = ${params.userId}::uuid
-      `;
-
-      // 2. Insert new chunks with pgvector embeddings
-      for (const chunk of params.chunks) {
-        const chunkId = crypto.randomUUID();
-        const vectorLiteral = formatVectorLiteral(chunk.embedding);
+    return prisma.$transaction(
+      async (tx) => {
+        // 1. Delete any stale chunks for the target document (e.g., on retry)
         await tx.$executeRaw`
-          INSERT INTO document_chunks (
-            id, user_id, document_id, document_version,
-            page_number, chunk_index, content, token_count, embedding, created_at
-          ) VALUES (
-            ${chunkId}::uuid,
-            ${chunk.userId}::uuid,
-            ${chunk.documentId}::uuid,
-            ${chunk.documentVersion},
-            ${chunk.pageNumber},
-            ${chunk.chunkIndex},
-            ${chunk.content},
-            ${chunk.tokenCount},
-            ${vectorLiteral}::vector,
-            NOW()
-          )
+          DELETE FROM document_chunks
+          WHERE document_id = ${params.documentId}::uuid
+            AND user_id = ${params.userId}::uuid
         `;
-      }
 
-      // 3. Find older versions of the same logical document
-      const olderVersions = await tx.document.findMany({
-        where: {
-          logicalDocumentId: params.logicalDocumentId,
-          userId: params.userId,
-          id: { not: params.documentId },
-        },
-        select: { id: true },
-      });
+        // 2. Batch-insert new chunks with pgvector embeddings (25 rows per statement)
+        const INSERT_BATCH_SIZE = 25;
+        for (let i = 0; i < params.chunks.length; i += INSERT_BATCH_SIZE) {
+          const batch = params.chunks.slice(i, i + INSERT_BATCH_SIZE);
+          const valueClauses = batch.map((chunk) => {
+            const chunkId = crypto.randomUUID();
+            const vectorLiteral = formatVectorLiteral(chunk.embedding);
+            return Prisma.sql`(
+              ${chunkId}::uuid,
+              ${chunk.userId}::uuid,
+              ${chunk.documentId}::uuid,
+              ${chunk.documentVersion},
+              ${chunk.pageNumber},
+              ${chunk.chunkIndex},
+              ${chunk.content},
+              ${chunk.tokenCount},
+              ${vectorLiteral}::vector,
+              NOW()
+            )`;
+          });
 
-      if (olderVersions.length > 0) {
-        const olderIds = olderVersions.map((v) => v.id);
+          await tx.$executeRaw`
+            INSERT INTO document_chunks (
+              id, user_id, document_id, document_version,
+              page_number, chunk_index, content, token_count, embedding, created_at
+            ) VALUES ${Prisma.join(valueClauses)}
+          `;
+        }
 
-        // Deactivate older versions
-        await tx.document.updateMany({
-          where: { id: { in: olderIds }, userId: params.userId },
-          data: { isActive: false },
+        // 3. Find older versions of the same logical document
+        const olderVersions = await tx.document.findMany({
+          where: {
+            logicalDocumentId: params.logicalDocumentId,
+            userId: params.userId,
+            id: { not: params.documentId },
+          },
+          select: { id: true },
         });
 
-        // Clean up obsolete chunks and embeddings so older versions can never be retrieved
-        await tx.documentChunk.deleteMany({
-          where: { documentId: { in: olderIds }, userId: params.userId },
-        });
-      }
+        if (olderVersions.length > 0) {
+          const olderIds = olderVersions.map((v) => v.id);
 
-      // 4. Mark the new version active and COMPLETED
-      return tx.document.update({
-        where: { id: params.documentId },
-        data: {
-          status: 'COMPLETED',
-          isActive: true,
-          errorMessage: null,
-          pageCount: params.pageCount,
-          chunkCount: params.chunks.length,
-        },
-      });
-    });
+          // Deactivate older versions
+          await tx.document.updateMany({
+            where: { id: { in: olderIds }, userId: params.userId },
+            data: { isActive: false },
+          });
+
+          // Clean up obsolete chunks and embeddings so older versions can never be retrieved
+          await tx.documentChunk.deleteMany({
+            where: { documentId: { in: olderIds }, userId: params.userId },
+          });
+        }
+
+        // 4. Mark the new version active and COMPLETED
+        return tx.document.update({
+          where: { id: params.documentId },
+          data: {
+            status: 'COMPLETED',
+            isActive: true,
+            errorMessage: null,
+            pageCount: params.pageCount,
+            chunkCount: params.chunks.length,
+          },
+        });
+      },
+      { maxWait: 10000, timeout: 60000 }
+    );
   }
 
   async deleteLogicalDocumentForUser(

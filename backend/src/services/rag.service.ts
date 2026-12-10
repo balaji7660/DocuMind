@@ -26,12 +26,20 @@ function buildExcerptSnippet(content: string, maxLength = 340): string {
   return `${normalized.slice(0, maxLength).trimEnd()}...`;
 }
 
+function sanitizeUntrustedExcerpt(content: string): string {
+  // Neutralize attempts to prematurely close or spoof XML context delimiters
+  return content
+    .replace(/<\s*\/\s*DOCUMENT_EXCERPT\b/gi, '&lt;/DOCUMENT_EXCERPT')
+    .replace(/<\s*DOCUMENT_EXCERPT\b/gi, '&lt;DOCUMENT_EXCERPT');
+}
+
 function buildGroundedPrompt(question: string, chunks: RetrievedChunk[]): string {
   const contextBlocks = chunks
     .map((chunk, idx) => {
       const sourceNum = idx + 1;
       const safeFilename = chunk.filename.replace(/[<>"&]/g, '');
-      return `<DOCUMENT_EXCERPT id="${sourceNum}" filename="${safeFilename}" version="${chunk.documentVersion}" page="${chunk.pageNumber}">\n${chunk.content}\n</DOCUMENT_EXCERPT>`;
+      const safeContent = sanitizeUntrustedExcerpt(chunk.content);
+      return `<DOCUMENT_EXCERPT id="${sourceNum}" filename="${safeFilename}" version="${chunk.documentVersion}" page="${chunk.pageNumber}">\n${safeContent}\n</DOCUMENT_EXCERPT>`;
     })
     .join('\n\n');
 
@@ -93,29 +101,23 @@ export class RagService {
     conversationId?: string;
     documentIds?: string[];
   }): Promise<ChatResponsePayload> {
-    // 1. Validate conversation ownership or create a new private conversation
-    let conversation: ConversationRecord;
-    let isNewConversation = false;
-
+    // 1. Validate existing conversation ownership BEFORE any side effects
+    let existingConversation: ConversationRecord | null = null;
     if (params.conversationId) {
-      const existing = await this.conversationRepo.findByIdForUser(
+      existingConversation = await this.conversationRepo.findByIdForUser(
         params.conversationId,
         params.userId
       );
-      if (!existing) {
+      if (!existingConversation) {
         throw new NotFoundError('Conversation not found.');
       }
-      conversation = existing;
-    } else {
-      conversation = await this.conversationRepo.create(
-        params.userId,
-        deriveConversationTitle(params.question)
-      );
-      isNewConversation = true;
     }
 
-    // 2. If specific documentIds were requested, verify the user owns every single one
+    // 2. Verify user owns EVERY requested documentId and resolve to logicalDocumentId
+    // so active newer versions are queried cleanly while obsolete versions remain excluded
+    let resolvedFilterIds: string[] | undefined;
     if (params.documentIds && params.documentIds.length > 0) {
+      const logicalIds = new Set<string>();
       for (const docId of params.documentIds) {
         const owned = await this.documentRepo.findByIdForUser(docId, params.userId);
         if (!owned) {
@@ -124,29 +126,99 @@ export class RagService {
             'DOCUMENT_ACCESS_DENIED'
           );
         }
+        logicalIds.add(owned.logicalDocumentId);
       }
+      resolvedFilterIds = Array.from(logicalIds);
     }
 
     // 3. Load recent conversation history for follow-up continuity (last 6 messages)
-    const existingMessages = isNewConversation
-      ? []
-      : await this.conversationRepo.getMessages(conversation.id, params.userId);
-
-    if (!isNewConversation && existingMessages.length === 0 && conversation.title === 'New Conversation') {
-      const updated = await this.conversationRepo.updateTitle(
-        conversation.id,
-        params.userId,
-        deriveConversationTitle(params.question)
-      );
-      if (updated) conversation = updated;
-    }
+    const existingMessages = existingConversation
+      ? await this.conversationRepo.getMessages(existingConversation.id, params.userId)
+      : [];
 
     const recentHistory = existingMessages.slice(-6).map((m) => ({
       role: (m.role === 'USER' ? 'user' : 'model') as 'user' | 'model',
       text: m.content,
     }));
 
-    // 4. Persist user message
+    // 4. Generate query embedding using Gemini (before mutating conversation state so failures stay clean)
+    const queryEmbedding = await this.embeddingService.embedText(
+      params.question,
+      'RETRIEVAL_QUERY'
+    );
+
+    // 5. Perform pgvector cosine similarity search strictly scoped to user's active completed documents
+    const retrievedChunks = await this.chunkRepo.searchSimilarChunks({
+      userId: params.userId,
+      queryEmbedding,
+      topK: this.topK,
+      similarityThreshold: this.similarityThreshold,
+      documentIds: resolvedFilterIds,
+    });
+
+    // 6. Compute answer + verifiable citations (either honest fallback or Gemini grounded answer)
+    let answerText: string;
+    let citations: Citation[] = [];
+
+    if (retrievedChunks.length === 0) {
+      answerText =
+        params.documentIds && params.documentIds.length > 0
+          ? 'I could not find relevant information in the selected documents to answer your question. Try selecting additional documents, uploading a relevant PDF, or rephrasing your question.'
+          : 'I could not find supporting information in your uploaded documents to answer this question. Please verify that the relevant document has finished processing, or upload a document covering this topic.';
+    } else {
+      const groundedPrompt = buildGroundedPrompt(params.question, retrievedChunks);
+      answerText = await this.geminiService.generateGroundedAnswer({
+        systemInstruction: SYSTEM_INSTRUCTION,
+        userPrompt: groundedPrompt,
+        conversationHistory: recentHistory,
+      });
+
+      const citedIndices = extractCitedIndices(answerText, retrievedChunks.length);
+      const citationCandidates =
+        citedIndices.length > 0
+          ? citedIndices.map((sourceIndex) => ({
+              sourceIndex,
+              chunk: retrievedChunks[sourceIndex - 1],
+            }))
+          : /could not find|not available|does not contain|not mentioned|no information/i.test(
+                answerText
+              )
+            ? []
+            : retrievedChunks.slice(0, Math.min(3, retrievedChunks.length)).map((chunk, i) => ({
+                sourceIndex: i + 1,
+                chunk,
+              }));
+
+      citations = citationCandidates.map(({ sourceIndex, chunk }) => ({
+        sourceIndex,
+        documentId: chunk.documentId,
+        filename: chunk.filename,
+        documentVersion: chunk.documentVersion,
+        pageNumber: chunk.pageNumber,
+        excerpt: buildExcerptSnippet(chunk.content),
+        similarity: Math.round(chunk.similarity * 1000) / 1000,
+      }));
+    }
+
+    // 7. Persist conversation + both messages ONLY after retrieval/generation succeeds
+    let conversation: ConversationRecord;
+    if (existingConversation) {
+      conversation = existingConversation;
+      if (existingMessages.length === 0 && conversation.title === 'New Conversation') {
+        const updated = await this.conversationRepo.updateTitle(
+          conversation.id,
+          params.userId,
+          deriveConversationTitle(params.question)
+        );
+        if (updated) conversation = updated;
+      }
+    } else {
+      conversation = await this.conversationRepo.create(
+        params.userId,
+        deriveConversationTitle(params.question)
+      );
+    }
+
     const userMessage = await this.conversationRepo.addMessage({
       conversationId: conversation.id,
       userId: params.userId,
@@ -155,81 +227,6 @@ export class RagService {
       citations: [],
     });
 
-    // 5. Generate query embedding using Gemini
-    const queryEmbedding = await this.embeddingService.embedText(
-      params.question,
-      'RETRIEVAL_QUERY'
-    );
-
-    // 6. Perform pgvector cosine similarity search strictly scoped to user's active completed documents
-    const retrievedChunks = await this.chunkRepo.searchSimilarChunks({
-      userId: params.userId,
-      queryEmbedding,
-      topK: this.topK,
-      similarityThreshold: this.similarityThreshold,
-      documentIds: params.documentIds,
-    });
-
-    // 7. Honest fallback if no relevant evidence was retrieved
-    if (retrievedChunks.length === 0) {
-      const noEvidenceAnswer =
-        params.documentIds && params.documentIds.length > 0
-          ? 'I could not find relevant information in the selected documents to answer your question. Try selecting additional documents, uploading a relevant PDF, or rephrasing your question.'
-          : 'I could not find supporting information in your uploaded documents to answer this question. Please verify that the relevant document has finished processing, or upload a document covering this topic.';
-
-      const assistantMessage = await this.conversationRepo.addMessage({
-        conversationId: conversation.id,
-        userId: params.userId,
-        role: 'ASSISTANT',
-        content: noEvidenceAnswer,
-        citations: [],
-      });
-
-      return {
-        conversation,
-        userMessage,
-        assistantMessage,
-        citations: [],
-      };
-    }
-
-    // 8. Construct grounded, prompt-injection-resistant prompt and invoke Gemini
-    const groundedPrompt = buildGroundedPrompt(params.question, retrievedChunks);
-    const answerText = await this.geminiService.generateGroundedAnswer({
-      systemInstruction: SYSTEM_INSTRUCTION,
-      userPrompt: groundedPrompt,
-      conversationHistory: recentHistory,
-    });
-
-    // 9. Build traceable citations strictly from retrieved chunks
-    const citedIndices = extractCitedIndices(answerText, retrievedChunks.length);
-    const citationCandidates =
-      citedIndices.length > 0
-        ? citedIndices.map((sourceIndex) => ({
-            sourceIndex,
-            chunk: retrievedChunks[sourceIndex - 1],
-          }))
-        : // If model answered clearly without inline tag AND did not say it cannot answer, include top supporting sources only if grounded
-          /could not find|not available|does not contain|not mentioned|no information/i.test(
-            answerText
-          )
-          ? []
-          : retrievedChunks.slice(0, Math.min(3, retrievedChunks.length)).map((chunk, i) => ({
-              sourceIndex: i + 1,
-              chunk,
-            }));
-
-    const citations: Citation[] = citationCandidates.map(({ sourceIndex, chunk }) => ({
-      sourceIndex,
-      documentId: chunk.documentId,
-      filename: chunk.filename,
-      documentVersion: chunk.documentVersion,
-      pageNumber: chunk.pageNumber,
-      excerpt: buildExcerptSnippet(chunk.content),
-      similarity: Math.round(chunk.similarity * 1000) / 1000,
-    }));
-
-    // 10. Persist assistant answer + citations
     const assistantMessage = await this.conversationRepo.addMessage({
       conversationId: conversation.id,
       userId: params.userId,

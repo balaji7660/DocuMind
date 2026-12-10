@@ -45,9 +45,13 @@ export class ApiError extends Error {
   }
 }
 
-async function ensureCsrfToken(): Promise<string | null> {
-  const existing = getCsrfToken();
-  if (existing) return existing;
+async function ensureCsrfToken(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh) {
+    const existing = getCsrfToken();
+    if (existing) return existing;
+  } else {
+    setCsrfToken(null);
+  }
   try {
     const res = await fetch(`${API_BASE}/api/auth/csrf`, {
       method: 'GET',
@@ -66,7 +70,11 @@ async function ensureCsrfToken(): Promise<string | null> {
   return null;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  allowCsrfRetry = true
+): Promise<T> {
   const method = (init.method || 'GET').toUpperCase();
   const headers = new Headers(init.headers);
 
@@ -81,12 +89,21 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    method,
-    headers,
-    credentials: 'include',
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      method,
+      headers,
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(
+      'Unable to connect to the DocuMind API server. Please ensure the backend service is running and try again.',
+      0,
+      'NETWORK_ERROR'
+    );
+  }
 
   const headerCsrf = response.headers.get('X-CSRF-Token');
   if (headerCsrf) {
@@ -98,6 +115,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (!response.ok) {
     const errPayload = data?.error;
+
+    // Auto-refresh CSRF cookie once if a stale token caused 403 CSRF_INVALID
+    if (
+      response.status === 403 &&
+      errPayload?.code === 'CSRF_INVALID' &&
+      allowCsrfRetry &&
+      !['GET', 'HEAD', 'OPTIONS'].includes(method)
+    ) {
+      await ensureCsrfToken(true);
+      return request<T>(path, init, false);
+    }
+
     throw new ApiError(
       errPayload?.message || `Request failed with status ${response.status}`,
       response.status,
@@ -168,7 +197,33 @@ async function uploadWithProgress<T>(
   });
 }
 
+export interface HealthStatus {
+  status: 'ok' | 'degraded';
+  timestamp: string;
+  services: {
+    database: 'connected' | 'disconnected';
+    pgvector: 'enabled' | 'missing';
+    geminiConfigured: boolean;
+  };
+}
+
 export const api = {
+  health: {
+    check: async (): Promise<HealthStatus | null> => {
+      try {
+        const res = await fetch(`${API_BASE}/api/health`, {
+          method: 'GET',
+          credentials: 'include',
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) return null;
+        return (await res.json()) as HealthStatus;
+      } catch {
+        return null;
+      }
+    },
+  },
+
   auth: {
     register: (payload: { name: string; email: string; password: string }) =>
       request<{ user: User; csrfToken: string }>('/api/auth/register', {

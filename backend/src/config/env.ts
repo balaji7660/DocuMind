@@ -8,7 +8,7 @@ dotenv.config({ path: path.resolve(process.cwd(), '..', '.env') });
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
-  FRONTEND_URL: z.string().url().default('http://localhost:3000'),
+  FRONTEND_URL: z.string().min(1).default('http://localhost:3000'),
 
   DATABASE_URL: z
     .string()
@@ -21,9 +21,9 @@ const envSchema = z.object({
     .default('dev-only-jwt-secret-change-in-production-32chars'),
   JWT_EXPIRES_IN: z.string().default('7d'),
   COOKIE_SECURE: z
-    .string()
+    .enum(['true', 'false'])
     .optional()
-    .transform((v) => v === 'true'),
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
 
   GEMINI_API_KEY: z.string().default(''),
   GEMINI_CHAT_MODEL: z.string().default('gemini-2.5-flash'),
@@ -46,11 +46,28 @@ if (!parsed.success) {
   throw new Error('Environment validation failed');
 }
 
+const allowedOrigins = parsed.data.FRONTEND_URL.split(',')
+  .map((o) => o.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+
+if (
+  parsed.data.NODE_ENV === 'production' &&
+  parsed.data.JWT_SECRET === 'dev-only-jwt-secret-change-in-production-32chars'
+) {
+  console.warn(
+    '[SECURITY WARNING] Running in production with the default JWT_SECRET. Set a strong random JWT_SECRET in your environment.'
+  );
+}
+
 export const env = {
   ...parsed.data,
+  allowedOrigins,
   isProduction: parsed.data.NODE_ENV === 'production',
   isTest: parsed.data.NODE_ENV === 'test',
-  cookieSecure: parsed.data.COOKIE_SECURE || parsed.data.NODE_ENV === 'production',
+  cookieSecure:
+    parsed.data.COOKIE_SECURE !== undefined
+      ? parsed.data.COOKIE_SECURE
+      : parsed.data.NODE_ENV === 'production',
   maxFileSizeBytes: Math.round(parsed.data.MAX_FILE_SIZE_MB * 1024 * 1024),
   resolvedStorageDir: path.resolve(process.cwd(), parsed.data.STORAGE_DIR),
 } as const;

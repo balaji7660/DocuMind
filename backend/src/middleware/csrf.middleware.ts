@@ -8,6 +8,7 @@ export const CSRF_COOKIE_NAME = 'documind_csrf';
 export const CSRF_HEADER_NAME = 'x-csrf-token';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const CSRF_EXEMPT_PATHS = new Set(['/api/auth/login', '/api/auth/register']);
 
 export function generateCsrfToken(): string {
   return crypto.randomBytes(32).toString('hex');
@@ -37,6 +38,11 @@ export function ensureCsrfCookie(req: Request, res: Response): string {
  */
 export function csrfProtection(req: Request, _res: Response, next: NextFunction): void {
   if (SAFE_METHODS.has(req.method.toUpperCase())) {
+    next();
+    return;
+  }
+
+  if (CSRF_EXEMPT_PATHS.has(req.path)) {
     next();
     return;
   }
