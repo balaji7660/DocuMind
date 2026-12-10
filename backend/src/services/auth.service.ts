@@ -14,7 +14,7 @@ const BCRYPT_ROUNDS = 12;
 export class AuthService {
   constructor(private readonly userRepo: UserRepository) {}
 
-  async register(input: RegisterInput): Promise<SafeUser> {
+  async register(input: RegisterInput): Promise<{ user: SafeUser; passwordHash: string }> {
     const normalizedEmail = input.email.trim().toLowerCase();
     const existing = await this.userRepo.findByEmail(normalizedEmail);
     if (existing) {
@@ -31,10 +31,10 @@ export class AuthService {
       passwordHash,
     });
 
-    return toSafeUser(created);
+    return { user: toSafeUser(created), passwordHash: created.passwordHash };
   }
 
-  async login(input: LoginInput): Promise<SafeUser> {
+  async login(input: LoginInput): Promise<{ user: SafeUser; passwordHash: string }> {
     const normalizedEmail = input.email.trim().toLowerCase();
     const user = await this.userRepo.findByEmail(normalizedEmail);
 
@@ -52,7 +52,7 @@ export class AuthService {
       throw new UnauthorizedError('Invalid email or password.', 'INVALID_CREDENTIALS');
     }
 
-    return toSafeUser(user);
+    return { user: toSafeUser(user), passwordHash: user.passwordHash };
   }
 
   async getCurrentUser(userId: string): Promise<SafeUser> {
@@ -71,7 +71,7 @@ export class AuthService {
     return toSafeUser(updated);
   }
 
-  async changePassword(userId: string, input: ChangePasswordInput): Promise<void> {
+  async changePassword(userId: string, input: ChangePasswordInput): Promise<{ newPasswordHash: string; email: string }> {
     const user = await this.userRepo.findById(userId);
     if (!user) {
       throw new UnauthorizedError('User account not found.', 'USER_NOT_FOUND');
@@ -91,5 +91,6 @@ export class AuthService {
 
     const newHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS);
     await this.userRepo.updatePasswordHash(userId, newHash);
+    return { newPasswordHash: newHash, email: user.email };
   }
 }

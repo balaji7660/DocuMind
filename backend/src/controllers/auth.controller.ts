@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import {
   clearSessionCookie,
+  computePasswordVersion,
   setSessionCookie,
   signSessionToken,
 } from '../middleware/auth.middleware.js';
@@ -20,8 +21,12 @@ export class AuthController {
   register = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const input = registerSchema.parse(req.body);
-      const user = await this.authService.register(input);
-      const token = signSessionToken({ sub: user.id, email: user.email });
+      const { user, passwordHash } = await this.authService.register(input);
+      const token = signSessionToken({
+        sub: user.id,
+        email: user.email,
+        pwdv: computePasswordVersion(passwordHash),
+      });
       setSessionCookie(res, token);
       const csrfToken = ensureCsrfCookie(req, res);
 
@@ -37,8 +42,12 @@ export class AuthController {
   login = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const input = loginSchema.parse(req.body);
-      const user = await this.authService.login(input);
-      const token = signSessionToken({ sub: user.id, email: user.email });
+      const { user, passwordHash } = await this.authService.login(input);
+      const token = signSessionToken({
+        sub: user.id,
+        email: user.email,
+        pwdv: computePasswordVersion(passwordHash),
+      });
       setSessionCookie(res, token);
       const csrfToken = ensureCsrfCookie(req, res);
 
@@ -97,7 +106,14 @@ export class AuthController {
     try {
       if (!req.user) throw new UnauthorizedError();
       const input = changePasswordSchema.parse(req.body);
-      await this.authService.changePassword(req.user.id, input);
+      const { newPasswordHash, email } = await this.authService.changePassword(req.user.id, input);
+      // Issue a fresh session token bound to the new password hash (revokes all older tokens)
+      const freshToken = signSessionToken({
+        sub: req.user.id,
+        email,
+        pwdv: computePasswordVersion(newPasswordHash),
+      });
+      setSessionCookie(res, freshToken);
       res.status(200).json({ message: 'Password updated successfully.' });
     } catch (error) {
       next(error);

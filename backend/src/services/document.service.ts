@@ -311,30 +311,57 @@ export class DocumentService {
     }
   }
 
-  async deleteDocument(userId: string, documentId: string): Promise<{ deletedVersions: number }> {
+  async deleteDocument(
+    userId: string,
+    documentId: string
+  ): Promise<{ deletedVersions: number; pendingStorageCleanup: number }> {
     const doc = await this.documentRepo.findByIdForUser(documentId, userId);
     if (!doc) {
       throw new NotFoundError('Document not found.');
     }
 
-    // Atomically delete all DB metadata, chunks, and embeddings for the logical document
+    // 1. Atomically remove chunks, embeddings, and all version records in a DB transaction
+    // so the document can never be retrieved or downloaded again immediately.
     const { deletedCount, storagePaths } = await this.documentRepo.deleteLogicalDocumentForUser(
       doc.logicalDocumentId,
       userId
     );
 
-    // Delete every stored PDF version file from private storage
+    // 2. Delete every stored PDF version file from private storage;
+    // on transient I/O failure, record to persistent cleanup queue for safe retry.
+    let pendingStorageCleanup = 0;
     for (const storagePath of storagePaths) {
       try {
         await this.storage.deleteUserPdf(storagePath);
       } catch (err) {
-        logger.error('Failed to remove stored PDF file after DB deletion', {
+        const message = err instanceof Error ? err.message : String(err);
+        pendingStorageCleanup++;
+        logger.error('Failed to remove stored PDF file after DB deletion; queued for retry', {
           storagePath,
-          error: err instanceof Error ? err.message : String(err),
+          error: message,
         });
+        if (this.storage.recordFailedDeletion) {
+          await this.storage.recordFailedDeletion(storagePath, message).catch(() => undefined);
+        }
       }
     }
 
-    return { deletedVersions: deletedCount };
+    // Opportunistically retry any previously failed deletions
+    if (pendingStorageCleanup === 0 && this.storage.retryPendingDeletions) {
+      await this.storage.retryPendingDeletions().catch(() => undefined);
+    }
+
+    return { deletedVersions: deletedCount, pendingStorageCleanup };
+  }
+
+  async retryPendingStorageCleanup(): Promise<{
+    retried: number;
+    succeeded: number;
+    remaining: number;
+  }> {
+    if (!this.storage.retryPendingDeletions) {
+      return { retried: 0, succeeded: 0, remaining: 0 };
+    }
+    return this.storage.retryPendingDeletions();
   }
 }

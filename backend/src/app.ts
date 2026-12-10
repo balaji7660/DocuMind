@@ -56,8 +56,16 @@ export function createApp(deps: AppDependencies = {}): Express {
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'same-site' },
+      referrerPolicy: { policy: 'no-referrer' },
     })
   );
+
+  // Prevent proxies or shared caches from caching private API responses
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
 
   app.use(
     cors({
