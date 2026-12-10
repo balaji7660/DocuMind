@@ -23,6 +23,7 @@ frontend/.env.local
 
 # Logs & Coverage
 *.log
+*.tsbuildinfo
 npm-debug.log*
 coverage/
 playwright-report/
