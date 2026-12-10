@@ -41,8 +41,8 @@ export default function RegisterPage() {
     e.preventDefault();
     setError(null);
 
-    if (name.trim().length < 2) {
-      setError('Please enter your full name (at least 2 characters).');
+    if (name.trim().length > 0 && name.trim().length < 2) {
+      setError('Full name must be at least 2 characters if provided.');
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
@@ -60,7 +60,7 @@ export default function RegisterPage() {
 
     setSubmitting(true);
     try {
-      await register(name.trim(), email.trim(), password);
+      await register(email.trim(), password, name.trim() || undefined);
       router.push('/dashboard');
     } catch (err) {
       if (err instanceof ApiError) {
@@ -100,25 +100,6 @@ export default function RegisterPage() {
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
             <div>
-              <label htmlFor="name" className="block text-sm font-medium text-slate-700">
-                Full name
-              </label>
-              <div className="relative mt-1.5">
-                <UserIcon className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="name"
-                  type="text"
-                  autoComplete="name"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Alex Morgan"
-                  className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
               <label htmlFor="email" className="block text-sm font-medium text-slate-700">
                 Email address
               </label>
@@ -132,6 +113,24 @@ export default function RegisterPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="alex@company.com"
+                  className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="name" className="block text-sm font-medium text-slate-700">
+                Full name <span className="font-normal text-slate-400">(optional)</span>
+              </label>
+              <div className="relative mt-1.5">
+                <UserIcon className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  id="name"
+                  type="text"
+                  autoComplete="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Alex Morgan"
                   className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 focus:outline-none"
                 />
               </div>

@@ -11,6 +11,22 @@ import type {
 
 const BCRYPT_ROUNDS = 12;
 
+function deriveDisplayNameFromEmail(email: string): string {
+  const local = email.split('@')[0] ?? 'User';
+  const words = local
+    .replace(/[._+-]+/g, ' ')
+    .replace(/[^a-zA-Z0-9\s]/g, '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (words.length === 0) return 'DocuMind User';
+  return words
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(' ')
+    .slice(0, 120);
+}
+
 export class AuthService {
   constructor(private readonly userRepo: UserRepository) {}
 
@@ -24,9 +40,14 @@ export class AuthService {
       );
     }
 
+    const displayName =
+      input.name && input.name.trim().length >= 2
+        ? input.name.trim()
+        : deriveDisplayNameFromEmail(normalizedEmail);
+
     const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
     const created = await this.userRepo.create({
-      name: input.name.trim(),
+      name: displayName,
       email: normalizedEmail,
       passwordHash,
     });

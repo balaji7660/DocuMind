@@ -4,8 +4,11 @@ export const registerSchema = z.object({
   name: z
     .string()
     .trim()
-    .min(2, 'Full name must be at least 2 characters')
-    .max(120, 'Full name must be 120 characters or fewer'),
+    .max(120, 'Full name must be 120 characters or fewer')
+    .refine((val) => val.length === 0 || val.length >= 2, {
+      message: 'Full name must be at least 2 characters when provided',
+    })
+    .optional(),
   email: z
     .string()
     .trim()

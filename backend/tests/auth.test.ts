@@ -52,6 +52,17 @@ describe('Authentication & Session Security API', () => {
     expect(meRes.body.user.email).toBe('jane@example.com');
   });
 
+  it('registers cleanly with only email and password when full name is omitted', async () => {
+    const res = await request(ctx.app).post('/api/auth/register').send({
+      email: 'minimal.user@example.com',
+      password: 'Password123',
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.user.email).toBe('minimal.user@example.com');
+    expect(res.body.user.name).toBe('Minimal User');
+  });
+
   it('rejects duplicate email registration with 409 Conflict', async () => {
     await request(ctx.app).post('/api/auth/register').send({
       name: 'Jane Doe',

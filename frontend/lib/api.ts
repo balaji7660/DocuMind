@@ -225,7 +225,7 @@ export const api = {
   },
 
   auth: {
-    register: (payload: { name: string; email: string; password: string }) =>
+    register: (payload: { name?: string; email: string; password: string }) =>
       request<{ user: User; csrfToken: string }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify(payload),
