@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+backend/node_modules/
+
+# Next.js build outputs
+frontend/.next/
+frontend/out/
+frontend/next-env.d.ts
+
+# Backend build outputs
+backend/dist/
+backend/storage/
+backend/uploads/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env
+frontend/.env.local
+
+# Logs & Coverage
+*.log
+npm-debug.log*
+coverage/
+playwright-report/
+test-results/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
