@@ -1,145 +1,127 @@
-# DocuMind — Development Status & Backend Integration Report
+# DocuMind — Development Status, Backend Integration & Phase 3 UI/UX Report
 
 > **Last Updated:** December 10, 2026  
-> **Scope:** Full-stack audit, backend integration hardening, security & error-handling fixes, automated testing, and live server verification.
+> **Scope:** Phase 1–2 Full-Stack RAG Platform + Backend Integration Hardening + Phase 3 Premium SaaS UI/UX & Interactive PDF Citation Experience.
 
 ---
 
-## 1. Features Completed & Verified
+## 1. Phase 3 UI/UX Features Completed
 
-### Authentication & Session Security
-- [x] User registration (`POST /api/auth/register`) with Zod validation, password strength checks, duplicate email handling (`409`), and `bcryptjs` (cost 12) hashing.
-- [x] User login (`POST /api/auth/login`) with constant-work timing mitigation and signed HS256 JWT in `HttpOnly`, `SameSite=Lax` cookie (`documind_session`).
-- [x] Current user session lookup (`GET /api/auth/me`) and logout (`POST /api/auth/logout`).
-- [x] Double-submit CSRF protection (`documind_csrf` cookie + `X-CSRF-Token` header verified via `crypto.timingSafeEqual`) with automatic single-retry CSRF recovery in `frontend/lib/api.ts`.
+### Overall Design System
+- Transformed DocuMind into a cohesive Linear / Notion / ChatGPT-inspired AI SaaS interface with clean white surfaces, dark navy (`#0F172A`) typography, refined blue (`#2563EB`) and violet (`#6366F1`) accents, soft borders, rounded cards, and subtle transitions.
+- Zero fake data, zero non-working buttons, and zero simulated AI answers anywhere in the frontend.
 
-### Document Management, Versioning & Deletion
-- [x] Secure PDF upload (`POST /api/documents/upload`) with extension, MIME, file-size (`413 FILE_TOO_LARGE`), `%PDF-` magic-byte, and structural PDF validation.
-- [x] Private server-side storage (`storage/<userId>/<uuid>.pdf`) with canonical path-traversal blocking; private storage paths are never exposed in API responses.
-- [x] Page-by-page layout/table-aware PDF extraction (`pdfjs-dist`) preserving exact page numbers (`1..N`) and honestly failing empty/scanned PDFs without claiming OCR.
-- [x] Configurable token-aware chunking (`CHUNK_TARGET_TOKENS=800`, `CHUNK_OVERLAP_TOKENS=120`) preserving page numbers and chunk indices.
-- [x] Document listing with live search, status filter, sorting, pagination, and dashboard stats (`GET /api/documents`).
-- [x] Document details & full version history (`GET /api/documents/:id`, `GET /api/documents/:id/versions`).
-- [x] Failed processing retry (`POST /api/documents/:id/retry`).
-- [x] Atomic document versioning (`POST /api/documents/:id/versions`): new versions process inactive, swap atomically on completion while pruning obsolete version chunks, and preserve the previous active version if processing fails.
-- [x] Complete document deletion (`DELETE /api/documents/:id`): transactionally removes all versions, chunks, embeddings, metadata, and stored PDF files on disk.
+### Landing Page (`/`)
+- Sticky navigation bar: DocuMind logo, Home, Features, How It Works, About, Sign In, Get Started (plus mobile drawer).
+- Hero section with exact copy (*"Your Documents. Your Answers. Instantly."*, *"Transform your documents into intelligent conversations. Upload, ask questions and discover insights with AI-powered document understanding."*) and primary CTAs (**Start for Free**, **See How It Works**).
+- 3-pane interactive-style application preview mirroring DocuMind's actual PDF scope sidebar, grounded AI conversation, and cited source panel.
+- 6 capability cards, 4-step **How It Works** flow, **About & Trust** section, and professional footer linking to `/privacy` and `/terms`.
 
-### RAG, Gemini API & Citations
-- [x] Official Google Gemini SDK (`@google/genai`) integration separated into `gemini.service.ts` (`gemini-2.5-flash`) and `embedding.service.ts` (`gemini-embedding-001`, 768 dims) with timeouts, batching, and exponential backoff retries.
-- [x] Grounded RAG orchestration (`rag.service.ts`) with pgvector cosine similarity search strictly scoped to `user_id`, `is_active = true`, `status = 'COMPLETED'`, and optional user-selected `documentIds` (resolved via `logicalDocumentId` so stale tab IDs automatically query the active version).
-- [x] Honest no-evidence fallback with `citations: []` when similarity is below threshold; never returns fabricated AI answers or fake citations.
-- [x] Verifiable citations (`sourceIndex`, `documentId`, `filename`, `documentVersion`, `pageNumber`, `excerpt`, `similarity`) persisted in `chat_messages.citations`.
-- [x] Conversation management (`GET/POST /api/conversations`, `GET/DELETE /api/conversations/:id`) with multi-turn history persistence.
+### Dashboard Redesign (`/dashboard`)
+- Updated workspace sidebar (`AppShell`): Dashboard, My Documents, **AI Chat**, Upload Documents, Settings, Logout.
+- Personalized welcome header + 4 live backend KPI cards (Total, Processed, Processing, Failed).
+- **Recent Documents** table with functional search, status filter, sorting, upload new version, retry, delete confirmation dialog, and direct **PDF Preview** button.
+- **Recent Conversations** panel fetched live from `GET /api/conversations` with relative timestamps and direct deep links (`/chat?conversation=<id>`).
 
-### Next.js Frontend Integration
-- [x] All frontend pages (`/`, `/login`, `/register`, `/dashboard`, `/documents`, `/documents/upload`, `/documents/[id]`, `/chat`, `/settings`, `/privacy`, `/terms`) wired exclusively to real Express APIs through `frontend/lib/api.ts`.
-- [x] Zero hardcoded mock data and zero API keys in the frontend bundle.
-- [x] Real XHR upload progress tracking, live processing status polling, expandable citation cards, document scoping selector, network error handling, and an honest Gemini setup banner when `/api/health` reports `geminiConfigured: false`.
+### Document Management (`/documents`, `/documents/upload`, `/documents/[id]`)
+- Inline expandable drag-and-drop PDF uploader directly on `/documents` (plus dedicated `/documents/upload`) with real XHR upload progress bar, live processing status polling (`UPLOADED -> PROCESSING -> COMPLETED | FAILED`), and retry button.
+- Authorized **PDF Preview Modal** (`PdfPreviewModal.tsx`) accessible from `/dashboard`, `/documents`, `/documents/[id]`, and `/chat`.
+- Version history inspection, upload newer version modal, and permanent deletion confirmation dialog.
 
----
+### AI Chat Interface & Citation Experience (`/chat`)
+- Responsive 3-column layout:
+  1. **Left Conversation & Document Sidebar**: New Chat, conversation history with **inline rename** (`PATCH /api/conversations/:id`), delete conversation, and active PDF scope selector.
+  2. **Center Chat Canvas**: Suggested questions, user/assistant message bubbles with **message timestamps**, animated **typing indicator** while Gemini generates an answer, error banners, and honest Gemini configuration banner if `GEMINI_API_KEY` is missing.
+  3. **Right Cited Sources Panel**: Live source list for the selected/latest assistant response; collapsible on desktop and slide-over drawer on mobile/tablet.
+- **Clickable Citation Cards**: Show source document, page number, version, and supporting excerpt. Clicking any citation opens the authorized **PDF Preview Modal** directly to the exact cited page with a citation callout banner and **highlighted matching text overlays** rendered directly onto the PDF page canvas.
 
-## 2. Audit Fixes Applied in This Pass
+### Authorized PDF Document Preview (`PdfPreviewModal.tsx`)
+- Powered by `pdfjs-dist` with locally hosted `/pdf.worker.min.mjs` (zero external CDN requirement) fetching PDFs securely via `GET /api/documents/:id/file` with `credentials: 'include'`.
+- Features: high-DPI canvas rendering, Previous/Next/direct page-number navigation (plus Left/Right keyboard arrows), Zoom controls (`50%–220%` + reset), document filename & page counter, Jump-to-Cited-Page shortcut, and cited passage highlighting.
 
-All 10 issues uncovered during the audit were fixed and verified:
-
-1. **`backend/src/config/env.ts`**: Fixed `cookieSecure` so an explicit `COOKIE_SECURE=false` (used for local HTTP Docker Compose testing) is honored instead of being overridden by `NODE_ENV=production`; added comma-separated `FRONTEND_URL` origin parsing and production default-`JWT_SECRET` warning.
-2. **`backend/src/config/database.ts`**: Explicitly passed `datasources: { db: { url: env.DATABASE_URL } }` to `PrismaClient` so Prisma always uses the validated environment config even when `.env` is absent.
-3. **`backend/src/services/rag.service.ts`**:
-   - Reordered validation & AI execution so `documentIds` ownership checks, embedding, retrieval, and Gemini generation run *before* creating a new conversation or persisting messages — preventing orphaned conversations/messages on Gemini quota/config/network errors.
-   - Resolved selected `documentIds` to `logicalDocumentId` so stale client references automatically query the latest active version.
-   - Added XML delimiter sanitization (`sanitizeUntrustedExcerpt`) neutralizing `</DOCUMENT_EXCERPT>` breakout prompt-injection payloads inside uploaded PDFs.
-4. **`backend/src/repositories/document.repository.ts` & `chunk.repository.ts`**: Batched pgvector chunk `INSERT` statements (25 rows per statement) inside a 60-second interactive transaction timeout (preventing timeouts on long PDFs), and replaced `ANY(uuid[])` with portable `Prisma.join` `IN (...)` filtering.
-5. **`backend/src/middleware/error.middleware.ts`**: Added explicit, safe HTTP mappings for malformed JSON (`400 INVALID_JSON`), oversized uploads (`413 FILE_TOO_LARGE`), Prisma connection/initialization outages (`503 DATABASE_UNAVAILABLE`), unique constraint conflicts (`409 RESOURCE_CONFLICT`), and missing records (`404 NOT_FOUND`) without leaking stack traces or SQL internals.
-6. **`backend/src/middleware/csrf.middleware.ts`**: Exempted `/api/auth/login` and `/api/auth/register` from CSRF rejection if a browser retains an expired session cookie, while continuing to enforce CSRF strictly on `/api/auth/logout` and all authenticated mutations.
-7. **`backend/src/services/gemini.service.ts` & `embedding.service.ts`**: Added explicit error classification for invalid API keys (`502 GEMINI_INVALID_API_KEY`) and request timeouts (`504 GEMINI_TIMEOUT`) alongside `429 GEMINI_QUOTA_EXCEEDED` and `503 GEMINI_NOT_CONFIGURED`.
-8. **`backend/src/app.ts`**: Updated CORS origin callback to support all configured `FRONTEND_URL` origins cleanly with `credentials: true`.
-9. **`frontend/lib/api.ts`**: Wrapped `fetch` network failures into user-friendly `ApiError` objects, added single-retry CSRF token refresh on `403 CSRF_INVALID`, and added `api.health.check()`.
-10. **`frontend/components/chat/ChatWorkspace.tsx`**: Integrated `/api/health` check to display a clear setup banner if `GEMINI_API_KEY` is unconfigured on the backend.
+### Settings Page (`/settings`)
+- **Profile Information**: Live editable full name persisted via `PATCH /api/auth/me`, plus read-only account email.
+- **Change Password**: Current password, new password with live strength checklist, and confirmation wired to `POST /api/auth/change-password`.
+- **Account Information & Security**: Member-since date, private tenant isolation status, session protection summary, and Sign Out button.
 
 ---
 
-## 3. Verification & Test Results
+## 2. Backend API Integrations Completed
 
-### Passed Checks
-| Suite / Check | Result | Details |
+| Area | Endpoint | Frontend Integration |
 | --- | --- | --- |
-| `npm --prefix backend run typecheck` | **PASSED** | 0 TypeScript errors (`strict: true`) |
-| `npm --prefix backend run build` | **PASSED** | Clean ESM build to `backend/dist/` |
-| `npm --prefix frontend run typecheck` | **PASSED** | 0 TypeScript errors (`strict: true`) |
-| `npm --prefix frontend run build` | **PASSED** | All 12 Next.js routes compiled into standalone bundle |
-| `backend/tests/auth.test.ts` | **5 / 5 PASSED** | Register, bcrypt hash, HTTP-only cookie, duplicate email `409`, weak password `400`, login/bad password `401`, CSRF enforcement & logout |
-| `backend/tests/documents.test.ts` | **5 / 5 PASSED** | Real multi-page PDF upload/extraction/chunking/indexing, non-PDF & spoofed magic-byte rejection, corrupted PDF `FAILED`, empty/image-only PDF honest OCR error, configurable long-page chunk overlap |
-| `backend/tests/rag.test.ts` | **4 / 4 PASSED** | Grounded answer + exact page citation, honest no-evidence fallback (`citations: []`), `<DOCUMENT_EXCERPT>` anti-injection prompt wrapping, multi-turn conversation persistence |
-| `backend/tests/security.test.ts` | **3 / 3 PASSED** | Unauthenticated `401` rejections, User A vs. User B full isolation (`GET`, `versions`, `POST versions`, `DELETE`, targeted & open `POST /api/chat`), path traversal blocking |
-| `backend/tests/versioning-deletion.test.ts` | **2 / 2 PASSED** | v1 -> v2 atomic swap + obsolete chunk pruning, stale v1 ID resolution to active v2, failed v3 preserving active v2, permanent deletion of files on disk + DB metadata + chunks |
-| `backend/tests/error-handling.test.ts` | **8 / 8 PASSED** | Tampered JWT `401`, malformed JSON `400`, oversized file `413`, unconfigured Gemini `503` (zero orphan messages), Gemini quota `429` (zero orphan messages), embedding failure + recovery via `/retry`, DB outage `503` (no secret/stack leak), XML delimiter breakout prompt-injection sanitization |
-| **Live Dual-Server HTTP Probe** | **PASSED** | Started compiled `backend/dist/server.js` (port 4010) and `frontend/.next/standalone/server.js` (port 3010): verified `GET /api/health` structured JSON, `GET /api/auth/csrf` + CORS headers (`ACAO`, `ACAC`, `X-CSRF-Token`), unauth `GET /api/documents` `401`, and HTTP `200` on all 10 frontend routes |
-
-**Total Automated Tests:** **27 passed, 0 failed** across 6 test files.
-
-### Not Executed in This Host Environment (Requires External Credentials / Services)
-- **Live PostgreSQL + `pgvector` Migration Execution (`prisma migrate deploy`)**: Docker is not installed on this Windows host, and the local PostgreSQL 14 installation does not have the `pgvector` extension installed. The SQL migration (`backend/prisma/migrations/20261210000000_init/migration.sql`) and Prisma schema were verified syntactically and structurally, and `docker-compose.yml` uses `pgvector/pgvector:pg16` to run migrations automatically on startup.
-- **Live Google Gemini API Round-Trip**: No `GEMINI_API_KEY` is configured in this host environment (`.env` is absent). The `@google/genai` SDK calls (`gemini-2.5-flash` and `gemini-embedding-001` with `outputDimensionality: 768`) are type-checked against the installed SDK, and unconfigured/quota/invalid-key error paths are verified by tests.
+| Health | `GET /api/health` | Chat Workspace Gemini status banner |
+| Auth | `GET /api/auth/csrf`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` | `AuthProvider`, `/login`, `/register`, `AppShell` |
+| Profile & Password | `PATCH /api/auth/me`, `POST /api/auth/change-password` | `/settings` |
+| Documents | `POST /api/documents/upload`, `GET /api/documents`, `GET /api/documents/:id`, `DELETE /api/documents/:id`, `POST /api/documents/:id/retry` | `/dashboard`, `/documents`, `/documents/upload`, `/documents/[id]` |
+| Document Preview | `GET /api/documents/:id/file` (strictly owner-authorized, `Cache-Control: private, no-store`) | `PdfPreviewModal` across `/dashboard`, `/documents`, `/documents/[id]`, `/chat` |
+| Versioning | `POST /api/documents/:id/versions`, `GET /api/documents/:id/versions` | `VersionUploadModal`, `/documents/[id]` |
+| RAG Chat & Conversations | `POST /api/chat`, `GET /api/conversations`, `POST /api/conversations`, `GET /api/conversations/:id`, `PATCH /api/conversations/:id`, `DELETE /api/conversations/:id` | `/chat`, `/dashboard` Recent Conversations |
 
 ---
 
-## 4. Security Audit Summary
+## 3. Accessibility & Responsive Design Improvements
 
-| Security Control | Status | Verification |
+### Accessibility
+- Added **Skip to main content** links (`sr-only focus:not-sr-only`) on landing and workspace shells.
+- Global visible keyboard focus rings (`:focus-visible` `2px solid #2563eb`) in `globals.css`.
+- Semantic landmarks (`<header>`, `<nav>`, `<main>`, `<aside>`, `<section>`, `<article>`, `<footer>`), `<time>` elements for chat timestamps, `aria-current="page"` on active navigation links, `aria-pressed` on document scope toggles, and `role="status"` / `aria-live="polite"` on loading and AI typing indicators.
+- Accessible modals and drawers (`role="dialog"`, `aria-modal="true"`, Escape-to-close, keyboard arrow page navigation in PDF viewer).
+
+### Responsive Verification
+- Enforced `overflow-x-hidden` on root containers to eliminate horizontal overflow across mobile (`375px`), tablet (`768px`), laptop (`1280px`), and desktop (`1440px+`).
+- Workspace sidebar collapses into an accessible mobile drawer (`lg:hidden`).
+- Chat workspace adapts smoothly from 3 columns (`xl+`) to 2 columns (`lg`) to single-column with slide-over Conversations & Sources drawers (`< lg`).
+- Document tables wrap cleanly inside `overflow-x-auto` containers, and the PDF preview toolbar wraps gracefully on narrow screens.
+
+---
+
+## 4. Verification & Test Results
+
+| Check / Suite | Result | Details |
 | --- | --- | --- |
-| User A cannot access/version/delete/query User B's documents | **Verified** | `security.test.ts` (7 cross-tenant attack vectors denied) |
-| Server-derived identity (`req.user.id` from HTTP-only JWT cookie) | **Verified** | `auth.middleware.ts`, never reads `userId` from body/params |
-| Tampered/expired tokens rejected (`401`) | **Verified** | `error-handling.test.ts` |
-| CSRF protection on authenticated mutations | **Verified** | `auth.test.ts` + `csrf.middleware.ts` |
-| Invalid/spoofed/oversized PDF uploads rejected | **Verified** | `documents.test.ts` + `error-handling.test.ts` |
-| Gemini API key never exposed to frontend | **Verified** | Audited `frontend/` — zero key references |
-| Document content cannot override system instructions or break XML tags | **Verified** | `rag.test.ts` + `error-handling.test.ts` (`sanitizeUntrustedExcerpt`) |
-| Deleted documents cannot be retrieved & files removed from disk | **Verified** | `versioning-deletion.test.ts` |
-| Raw server stack traces & DB internals never returned to clients | **Verified** | `error.middleware.ts` + `error-handling.test.ts` |
+| `npm --prefix backend run typecheck` | **PASSED** | 0 TypeScript errors |
+| `npm --prefix backend run build` | **PASSED** | Clean ESM production build |
+| `npm --prefix frontend run typecheck` | **PASSED** | 0 TypeScript errors |
+| `npm --prefix frontend run build` | **PASSED** | All 12 Next.js routes compiled cleanly |
+| `backend/tests/auth.test.ts` | **6 / 6 PASSED** | Register, bcrypt, HTTP-only cookies, CSRF, logout, profile update (`PATCH /api/auth/me`), change password (`POST /api/auth/change-password`) |
+| `backend/tests/documents.test.ts` | **5 / 5 PASSED** | Real multi-page PDF extraction, magic-byte/MIME validation, corrupted & empty PDF handling, chunk overlap |
+| `backend/tests/rag.test.ts` | **4 / 4 PASSED** | Grounded RAG answers, accurate page citations, honest fallback, conversation history & rename (`PATCH /api/conversations/:id`) |
+| `backend/tests/security.test.ts` | **3 / 3 PASSED** | Unauth `401`, User A vs. User B isolation across metadata, PDF file preview (`GET /api/documents/:id/file`), versions, delete, and chat; path traversal defense |
+| `backend/tests/versioning-deletion.test.ts` | **2 / 2 PASSED** | v1 -> v2 atomic activation, stale ID resolution to active v2, failed v3 isolation, permanent deletion of disk files + DB chunks |
+| `backend/tests/error-handling.test.ts` | **8 / 8 PASSED** | Tampered JWT `401`, malformed JSON `400`, oversized PDF `413`, unconfigured Gemini `503`, quota `429`, embedding retry recovery, DB outage `503`, XML prompt-injection sanitization |
+
+**Total Automated Tests:** **28 passed, 0 failed** across 6 test files.
 
 ---
 
-## 5. Known Limitations
+## 5. Remaining Environment Limitations
 
-1. **No OCR for Scanned PDFs**: Image-only PDFs fail processing with an explicit message explaining OCR is not enabled.
-2. **In-Process Async Ingestion**: PDF processing executes asynchronously in the Node.js API process rather than a separate Redis/BullMQ worker queue.
-3. **Cross-Root-Domain Cookie Deployment**: Hosting frontend and backend on unrelated root domains requires HTTPS, `COOKIE_SECURE=true`, and `SameSite=None` (or reverse-proxying `/api/*` under the frontend origin).
-4. **Gemini Free-Tier Quotas**: Heavy bulk uploads may encounter Google AI Studio rate limits (`429`); the backend retries with exponential backoff and clearly reports quota errors when exhausted.
+1. **PostgreSQL + `pgvector` & Live Gemini Key Not Configured on Local Host**: Docker and `pgvector` are not installed on this Windows host, and `.env` / `GEMINI_API_KEY` are not yet created. All 28 automated API/RAG/security tests and both production builds passed, while live PostgreSQL migration execution and live Gemini API round-trips require setting `.env` and running against PostgreSQL + `pgvector` (or `docker compose up --build`).
+2. **No OCR for Scanned PDFs**: Image-only PDFs without embedded text fail cleanly with an explicit error stating OCR is not enabled.
+3. **Browser-Driven Visual/Click Testing**: End-to-end interactive UI verification with live database data requires a configured PostgreSQL + `pgvector` database and `GEMINI_API_KEY`.
 
 ---
 
-## 6. Instructions for Running the Application
+## 6. Running the Application
 
-### Option A: Docker Compose (Recommended — Includes PostgreSQL 16 + `pgvector`)
+### Docker Compose (Recommended)
+```bash
+cp .env.example .env
+# Set GEMINI_API_KEY and JWT_SECRET in .env
+docker compose up --build
+```
+- Frontend: http://localhost:3000
+- Backend API: http://localhost:4000
+- Health Check: http://localhost:4000/api/health
 
-1. Create `.env` from `.env.example`:
-   ```bash
-   cp .env.example .env
-   ```
-2. Set your real `GEMINI_API_KEY` (from https://aistudio.google.com/apikey) and a strong `JWT_SECRET` in `.env`.
-3. Start the entire stack:
-   ```bash
-   docker compose up --build
-   ```
-4. Open the application:
-   - **Frontend**: http://localhost:3000
-   - **Backend Health**: http://localhost:4000/api/health (should report `database: "connected"`, `pgvector: "enabled"`, `geminiConfigured: true`)
-
-### Option B: Local Node.js Development (Requires Local PostgreSQL with `pgvector`)
-
-1. Copy `.env.example` to `.env`, set `DATABASE_URL`, `JWT_SECRET`, and `GEMINI_API_KEY`.
-2. Create `frontend/.env.local` with `NEXT_PUBLIC_API_URL=http://localhost:4000`.
-3. Run database setup:
-   ```bash
-   npm --prefix backend run prisma:generate
-   npm --prefix backend run prisma:migrate:deploy
-   ```
-4. Start backend and frontend in separate terminals:
-   ```bash
-   npm run dev:backend
-   npm run dev:frontend
-   ```
-5. Run automated tests:
-   ```bash
-   npm --prefix backend test
-   ```
+### Local Node.js Development
+```bash
+# 1. Configure .env with DATABASE_URL (pgvector-enabled PostgreSQL), JWT_SECRET, GEMINI_API_KEY
+# 2. Run migrations
+npm --prefix backend run prisma:generate
+npm --prefix backend run prisma:migrate:deploy
+# 3. Start servers
+npm run dev:backend
+npm run dev:frontend
+```
