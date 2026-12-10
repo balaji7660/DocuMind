@@ -34,6 +34,7 @@ export interface DocumentStats {
 
 export interface Citation {
   sourceIndex: number;
+  chunkId?: string;
   documentId: string;
   filename: string;
   documentVersion: number;

@@ -37,6 +37,7 @@ const envSchema = z.object({
   CHUNK_OVERLAP_TOKENS: z.coerce.number().int().min(0).max(500).default(120),
   RAG_TOP_K: z.coerce.number().int().min(1).max(20).default(8),
   RAG_SIMILARITY_THRESHOLD: z.coerce.number().min(0).max(1).default(0.35),
+  RAG_MAX_CONTEXT_TOKENS: z.coerce.number().int().min(500).max(32000).default(6000),
 });
 
 const parsed = envSchema.safeParse(process.env);

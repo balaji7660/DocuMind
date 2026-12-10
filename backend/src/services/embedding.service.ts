@@ -124,17 +124,33 @@ export class GeminiEmbeddingService implements EmbeddingProvider {
   async embedBatch(texts: string[], taskType: EmbeddingTaskType): Promise<number[][]> {
     if (texts.length === 0) return [];
 
-    const client = this.getClient();
-    const BATCH_SIZE = 20;
-    const allVectors: number[][] = [];
+    // Deduplicate identical text entries to avoid redundant Gemini API calls
+    const uniqueTexts: string[] = [];
+    const indexByText = new Map<string, number>();
+    const mapping: number[] = [];
 
-    for (let i = 0; i < texts.length; i += BATCH_SIZE) {
-      const batch = texts.slice(i, i + BATCH_SIZE);
-      const vectors = await this.embedSingleBatch(client, batch, taskType);
-      allVectors.push(...vectors);
+    for (const raw of texts) {
+      const normalized = raw.trim();
+      let idx = indexByText.get(normalized);
+      if (idx === undefined) {
+        idx = uniqueTexts.length;
+        indexByText.set(normalized, idx);
+        uniqueTexts.push(normalized);
+      }
+      mapping.push(idx);
     }
 
-    return allVectors;
+    const client = this.getClient();
+    const BATCH_SIZE = 20;
+    const uniqueVectors: number[][] = [];
+
+    for (let i = 0; i < uniqueTexts.length; i += BATCH_SIZE) {
+      const batch = uniqueTexts.slice(i, i + BATCH_SIZE);
+      const vectors = await this.embedSingleBatch(client, batch, taskType);
+      uniqueVectors.push(...vectors);
+    }
+
+    return mapping.map((idx) => uniqueVectors[idx]);
   }
 
   private async embedSingleBatch(
@@ -177,6 +193,15 @@ export class GeminiEmbeddingService implements EmbeddingProvider {
               502,
               'GEMINI_EMBEDDING_DIMENSION_MISMATCH'
             );
+          }
+          for (const v of values) {
+            if (!Number.isFinite(v)) {
+              throw new ExternalServiceError(
+                'Gemini returned an embedding containing non-finite numeric values.',
+                502,
+                'GEMINI_EMBEDDING_INVALID'
+              );
+            }
           }
           return normalizeVector(values);
         });
