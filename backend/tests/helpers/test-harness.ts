@@ -51,6 +51,13 @@ function cosineSimilarity(a: number[], b: number[]): number {
  * Deterministic hashed bag-of-words embedding provider for offline unit/integration tests.
  * Produces real normalized 768-dim vectors where semantically overlapping text achieves high cosine similarity.
  */
+const TEST_STOP_WORDS = new Set([
+  'the', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'of', 'to', 'in', 'for', 'on', 'at',
+  'by', 'with', 'about', 'as', 'into', 'from', 'or', 'and', 'an', 'it', 'its', 'this', 'that',
+  'these', 'those', 'what', 'which', 'who', 'whom', 'when', 'where', 'why', 'how', 'does', 'do',
+  'did', 'can', 'could', 'may', 'might', 'must', 'should', 'would', 'will', 'all', 'any', 'each',
+]);
+
 export class DeterministicTestEmbeddingService implements EmbeddingProvider {
   public readonly dims = 768;
 
@@ -60,21 +67,34 @@ export class DeterministicTestEmbeddingService implements EmbeddingProvider {
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, ' ')
       .split(/\s+/)
-      .filter((t) => t.length >= 2)
+      .filter((t) => t.length >= 2 && !TEST_STOP_WORDS.has(t))
       .map((t) => {
         if (t.length > 4 && t.endsWith('ies')) return `${t.slice(0, -3)}y`;
         if (t.length > 3 && t.endsWith('s') && !t.endsWith('ss')) return t.slice(0, -1);
         return t;
       });
 
+    const counts = new Map<string, number>();
     for (const token of tokens) {
-      let hash = 2166136261;
+      counts.set(token, (counts.get(token) ?? 0) + 1);
+    }
+
+    // Signed feature hashing (CountSketch) with sublinear TF prevents hash-collision false positives
+    for (const [token, count] of counts.entries()) {
+      const weight = 1 + Math.log(count);
+      let h1 = 2166136261;
+      let h2 = 33554467;
       for (let i = 0; i < token.length; i++) {
-        hash ^= token.charCodeAt(i);
-        hash = Math.imul(hash, 16777619);
+        const ch = token.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 16777619);
+        h2 = Math.imul(h2 ^ (ch + 31), 2654435761);
       }
-      const index = Math.abs(hash) % this.dims;
-      vec[index] += 1;
+      const idx1 = Math.abs(h1) % this.dims;
+      const sign1 = (h2 & 1) === 0 ? 1 : -1;
+      const idx2 = Math.abs(h2 >>> 1) % this.dims;
+      const sign2 = (h1 & 1) === 0 ? 1 : -1;
+      vec[idx1] += sign1 * weight;
+      vec[idx2] += sign2 * weight * 0.75;
     }
 
     let normSq = 0;
