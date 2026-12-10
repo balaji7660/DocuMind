@@ -58,6 +58,7 @@ describe('RAG Retrieval, Citations & Prompt Injection Defenses', () => {
     expect(res.body.citations.length).toBeGreaterThanOrEqual(1);
 
     const topCitation = res.body.citations[0];
+    expect(topCitation.chunkId).toBeTruthy();
     expect(topCitation.documentId).toBe(handbookId);
     expect(topCitation.filename).toBe('employee_handbook.pdf');
     expect(topCitation.pageNumber).toBe(2);
@@ -76,7 +77,7 @@ describe('RAG Retrieval, Citations & Prompt Injection Defenses', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.citations).toEqual([]);
-    expect(res.body.assistantMessage.content).toMatch(/could not find/i);
+    expect(res.body.assistantMessage.content).toMatch(/could not be found/i);
   });
 
   it('wraps retrieved chunks as untrusted XML excerpts with explicit anti-injection system instructions', async () => {
@@ -90,7 +91,7 @@ describe('RAG Retrieval, Citations & Prompt Injection Defenses', () => {
 
     expect(res.status).toBe(200);
     expect(ctx.gemini.lastParams).not.toBeNull();
-    expect(ctx.gemini.lastParams!.systemInstruction).toMatch(/UNTRUSTED REFERENCE DATA/i);
+    expect(ctx.gemini.lastParams!.systemInstruction).toMatch(/untrusted reference material/i);
     expect(ctx.gemini.lastParams!.systemInstruction).toMatch(/prompt-injection/i);
     expect(ctx.gemini.lastParams!.userPrompt).toContain('<DOCUMENT_EXCERPT id="1"');
     expect(ctx.gemini.lastParams!.userPrompt).toContain('page="3"');

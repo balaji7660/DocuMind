@@ -1,7 +1,7 @@
 # DocuMind — Development Status, Backend Integration & Phase 3 UI/UX Report
 
 > **Last Updated:** December 10, 2026  
-> **Scope:** Phase 1–2 Full-Stack RAG Platform + Backend Integration Hardening + Phase 3 Premium SaaS UI/UX & Interactive PDF Citation Experience.
+> **Scope:** Phases 1–4 — Full-Stack RAG Platform, Backend Integration Hardening, Premium SaaS UI/UX + PDF Previewer, and Advanced RAG Engineering & Evaluation.
 
 ---
 
@@ -90,8 +90,21 @@
 | `backend/tests/security.test.ts` | **3 / 3 PASSED** | Unauth `401`, User A vs. User B isolation across metadata, PDF file preview (`GET /api/documents/:id/file`), versions, delete, and chat; path traversal defense |
 | `backend/tests/versioning-deletion.test.ts` | **2 / 2 PASSED** | v1 -> v2 atomic activation, stale ID resolution to active v2, failed v3 isolation, permanent deletion of disk files + DB chunks |
 | `backend/tests/error-handling.test.ts` | **8 / 8 PASSED** | Tampered JWT `401`, malformed JSON `400`, oversized PDF `413`, unconfigured Gemini `503`, quota `429`, embedding retry recovery, DB outage `503`, XML prompt-injection sanitization |
+| `backend/tests/rag-evaluation.test.ts` | **8 / 8 PASSED** | Phase 4 evaluation suite: PDF headings/tables/empty-page detection, context deduplication, direct QA, multi-chunk synthesis, balanced multi-document comparison, abstention, multi-turn follow-up anchoring, exact dates/numbers, PDF tables, and prompt-injection defense |
 
-**Total Automated Tests:** **28 passed, 0 failed** across 6 test files.
+**Total Automated Tests:** **36 passed, 0 failed** across 7 test files.
+
+---
+
+## 4b. Phase 4 Advanced RAG Engineering Upgrades Completed
+
+See [RAG_ARCHITECTURE.md](./RAG_ARCHITECTURE.md) for full technical architecture and evaluation metrics.
+
+- **PDF Extraction (`pdf.service.ts`)**: Added font-size/structural heading preservation (`## Heading`), fixed `pdfjs-dist` whitespace-only spacer runs that previously masked table column gaps, and added explicit `emptyPages` & `hasTable` metadata.
+- **Semantic Chunking (`chunking.service.ts`)**: Upgraded to sentence-boundary overlap, section heading inheritance (`[Section: ...]`) on continuation chunks, and table header row preservation when splitting large tables.
+- **Embeddings (`embedding.service.ts`)**: Added in-batch text deduplication and strict finite-value + dimension validation.
+- **Multi-Document Balanced Retrieval & Context Construction (`rag.service.ts`)**: Added round-robin per-document balanced retrieval for multi-document queries, Jaccard near-duplicate chunk filtering, configurable `RAG_MAX_CONTEXT_TOKENS` (default `6000`), and follow-up query anchoring (`buildRetrievalQuery`) using prior USER turns only.
+- **Citations & Prompting (`rag.service.ts`, `types/index.ts`)**: Adopted Phase 4 strict grounding system instructions, added `chunkId` to every returned `Citation`, and hardened abstention detection so unanswerable turns return `citations: []`.
 
 ---
 

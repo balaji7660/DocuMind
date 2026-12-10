@@ -60,7 +60,12 @@ export class DeterministicTestEmbeddingService implements EmbeddingProvider {
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, ' ')
       .split(/\s+/)
-      .filter((t) => t.length >= 2);
+      .filter((t) => t.length >= 2)
+      .map((t) => {
+        if (t.length > 4 && t.endsWith('ies')) return `${t.slice(0, -3)}y`;
+        if (t.length > 3 && t.endsWith('s') && !t.endsWith('ss')) return t.slice(0, -1);
+        return t;
+      });
 
     for (const token of tokens) {
       let hash = 2166136261;
