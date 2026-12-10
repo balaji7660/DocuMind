@@ -240,6 +240,16 @@ export const api = {
         method: 'POST',
       }),
     me: () => request<{ user: User; csrfToken: string }>('/api/auth/me'),
+    updateProfile: (payload: { name: string }) =>
+      request<{ user: User }>('/api/auth/me', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    changePassword: (payload: { currentPassword: string; newPassword: string }) =>
+      request<{ message: string }>('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
   },
 
   documents: {
@@ -265,6 +275,34 @@ export const api = {
     },
     getById: (id: string) =>
       request<{ document: DocumentItem; versions: DocumentItem[] }>(`/api/documents/${id}`),
+    getFileUrl: (id: string) => `${API_BASE}/api/documents/${id}/file`,
+    fetchFileBuffer: async (id: string): Promise<ArrayBuffer> => {
+      let response: Response;
+      try {
+        response = await fetch(`${API_BASE}/api/documents/${id}/file`, {
+          method: 'GET',
+          credentials: 'include',
+        });
+      } catch {
+        throw new ApiError(
+          'Unable to connect to the DocuMind API server to load this PDF.',
+          0,
+          'NETWORK_ERROR'
+        );
+      }
+
+      if (!response.ok) {
+        const contentType = response.headers.get('content-type') || '';
+        const data = contentType.includes('application/json') ? await response.json() : null;
+        throw new ApiError(
+          data?.error?.message || `Failed to load PDF preview (${response.status}).`,
+          response.status,
+          data?.error?.code || 'PDF_PREVIEW_FAILED'
+        );
+      }
+
+      return response.arrayBuffer();
+    },
     getVersions: (id: string) =>
       request<{ versions: DocumentItem[] }>(`/api/documents/${id}/versions`),
     upload: (file: File, onProgress?: (percent: number) => void) =>
@@ -299,6 +337,11 @@ export const api = {
       }),
     getConversation: (id: string) =>
       request<{ conversation: Conversation; messages: ChatMessage[] }>(`/api/conversations/${id}`),
+    renameConversation: (id: string, title: string) =>
+      request<{ conversation: Conversation }>(`/api/conversations/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title }),
+      }),
     deleteConversation: (id: string) =>
       request<{ message: string }>(`/api/conversations/${id}`, {
         method: 'DELETE',

@@ -10,6 +10,7 @@ interface AuthContextValue {
   refreshUser: () => Promise<void>;
   login: (email: string, password: string) => Promise<User>;
   register: (name: string, email: string, password: string) => Promise<User>;
+  updateProfile: (name: string) => Promise<User>;
   logout: () => Promise<void>;
 }
 
@@ -46,6 +47,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return res.user;
   }, []);
 
+  const updateProfile = useCallback(async (name: string) => {
+    const res = await api.auth.updateProfile({ name });
+    setUser(res.user);
+    return res.user;
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await api.auth.logout();
@@ -56,7 +63,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, refreshUser, login, register, logout }}>
+    <AuthContext.Provider
+      value={{ user, loading, refreshUser, login, register, updateProfile, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

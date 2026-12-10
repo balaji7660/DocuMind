@@ -2,6 +2,7 @@
 
 import {
   ArrowUpDown,
+  BookOpen,
   Eye,
   FileText,
   GitBranch,
@@ -30,6 +31,7 @@ interface DocumentTableProps {
   onUploadVersion: (doc: DocumentItem) => void;
   onDelete: (doc: DocumentItem) => void;
   onRetry: (doc: DocumentItem) => void;
+  onPreview?: (doc: DocumentItem) => void;
 }
 
 export function DocumentTable({
@@ -46,6 +48,7 @@ export function DocumentTable({
   onUploadVersion,
   onDelete,
   onRetry,
+  onPreview,
 }: DocumentTableProps) {
   return (
     <div className="rounded-2xl border border-slate-200 bg-white shadow-xs">
@@ -180,11 +183,23 @@ export function DocumentTable({
                     <StatusBadge status={doc.status} />
                   </td>
                   <td className="px-5 py-3.5">
-                    <div className="flex items-center justify-end gap-1.5">
+                    <div className="flex items-center justify-end gap-1">
+                      {onPreview && (
+                        <button
+                          type="button"
+                          onClick={() => onPreview(doc)}
+                          className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-indigo-50 hover:text-indigo-600"
+                          title="Preview PDF"
+                          aria-label={`Preview ${doc.filename}`}
+                        >
+                          <BookOpen className="h-4 w-4" />
+                        </button>
+                      )}
                       <Link
                         href={`/documents/${doc.id}`}
                         className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
                         title="Open document details"
+                        aria-label={`Inspect ${doc.filename}`}
                       >
                         <Eye className="h-4 w-4" />
                       </Link>

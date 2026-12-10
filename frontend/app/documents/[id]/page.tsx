@@ -3,6 +3,7 @@
 import {
   AlertCircle,
   ArrowLeft,
+  BookOpen,
   CheckCircle2,
   FileText,
   GitBranch,
@@ -16,6 +17,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { DeleteConfirmModal } from '@/components/documents/DeleteConfirmModal';
+import { PdfPreviewModal, type PdfPreviewTarget } from '@/components/documents/PdfPreviewModal';
 import { VersionUploadModal } from '@/components/documents/VersionUploadModal';
 import { AppShell } from '@/components/layout/AppShell';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -34,6 +36,7 @@ export default function DocumentDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [showVersionModal, setShowVersionModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [previewTarget, setPreviewTarget] = useState<PdfPreviewTarget | null>(null);
 
   const loadDocument = useCallback(async () => {
     if (!docId) return;
@@ -125,6 +128,21 @@ export default function DocumentDetailPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewTarget({
+                        documentId: doc.id,
+                        filename: doc.filename,
+                        version: doc.version,
+                        initialPage: 1,
+                      })
+                    }
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <BookOpen className="h-4 w-4 text-indigo-600" />
+                    Preview PDF
+                  </button>
                   {doc.status === 'COMPLETED' && (
                     <Link
                       href={`/chat?doc=${doc.id}`}
@@ -276,6 +294,8 @@ export default function DocumentDetailPage() {
         onClose={() => setShowDeleteModal(false)}
         onDeleted={() => router.push('/documents')}
       />
+
+      <PdfPreviewModal target={previewTarget} onClose={() => setPreviewTarget(null)} />
     </AppShell>
   );
 }

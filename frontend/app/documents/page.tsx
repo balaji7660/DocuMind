@@ -1,10 +1,11 @@
 'use client';
 
-import { Upload } from 'lucide-react';
-import Link from 'next/link';
+import { ChevronDown, ChevronUp, Upload } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { DeleteConfirmModal } from '@/components/documents/DeleteConfirmModal';
 import { DocumentTable } from '@/components/documents/DocumentTable';
+import { PdfPreviewModal, type PdfPreviewTarget } from '@/components/documents/PdfPreviewModal';
+import { UploadDropzone } from '@/components/documents/UploadDropzone';
 import { VersionUploadModal } from '@/components/documents/VersionUploadModal';
 import { AppShell } from '@/components/layout/AppShell';
 import { api, ApiError } from '@/lib/api';
@@ -14,6 +15,7 @@ export default function DocumentsPage() {
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showUploader, setShowUploader] = useState(false);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<DocumentStatus | ''>('');
@@ -22,6 +24,7 @@ export default function DocumentsPage() {
 
   const [versionTarget, setVersionTarget] = useState<DocumentItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DocumentItem | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<PdfPreviewTarget | null>(null);
 
   const fetchDocuments = useCallback(async () => {
     try {
@@ -70,20 +73,36 @@ export default function DocumentsPage() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">My Documents</h1>
             <p className="mt-1 text-sm text-slate-600">
-              All uploaded PDFs, version management, and vector indexing status.
+              Upload PDFs, preview pages, track vector indexing, and manage document versions.
             </p>
           </div>
-          <Link
-            href="/documents/upload"
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-blue-700"
+          <button
+            type="button"
+            onClick={() => setShowUploader((prev) => !prev)}
+            aria-expanded={showUploader}
+            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-2xs transition-colors hover:bg-blue-700"
           >
-            <Upload className="h-4 w-4" />
-            Upload New PDF
-          </Link>
+            <Upload className="h-4 w-4" aria-hidden="true" />
+            {showUploader ? 'Hide Uploader' : 'Upload PDF'}
+            {showUploader ? (
+              <ChevronUp className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
         </div>
 
+        {showUploader && (
+          <div className="rounded-2xl border border-blue-200/80 bg-blue-50/30 p-5">
+            <UploadDropzone onUploaded={() => void fetchDocuments()} />
+          </div>
+        )}
+
         {error && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+          >
             {error}
           </div>
         )}
@@ -102,6 +121,14 @@ export default function DocumentsPage() {
           onUploadVersion={(doc) => setVersionTarget(doc)}
           onDelete={(doc) => setDeleteTarget(doc)}
           onRetry={handleRetry}
+          onPreview={(doc) =>
+            setPreviewTarget({
+              documentId: doc.id,
+              filename: doc.filename,
+              version: doc.version,
+              initialPage: 1,
+            })
+          }
         />
       </div>
 
@@ -116,6 +143,8 @@ export default function DocumentsPage() {
         onClose={() => setDeleteTarget(null)}
         onDeleted={() => void fetchDocuments()}
       />
+
+      <PdfPreviewModal target={previewTarget} onClose={() => setPreviewTarget(null)} />
     </AppShell>
   );
 }
