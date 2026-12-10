@@ -1,7 +1,7 @@
 # DocuMind — Development Status, Backend Integration & Phase 3 UI/UX Report
 
 > **Last Updated:** December 10, 2026  
-> **Scope:** Phases 1–4 — Full-Stack RAG Platform, Backend Integration Hardening, Premium SaaS UI/UX + PDF Previewer, and Advanced RAG Engineering & Evaluation.
+> **Scope:** Phases 1–5 — Full-Stack RAG Platform, Backend Integration Hardening, Premium SaaS UI/UX + PDF Previewer, Advanced RAG Engineering, and Security & Document Lifecycle Hardening.
 
 ---
 
@@ -91,8 +91,21 @@
 | `backend/tests/versioning-deletion.test.ts` | **2 / 2 PASSED** | v1 -> v2 atomic activation, stale ID resolution to active v2, failed v3 isolation, permanent deletion of disk files + DB chunks |
 | `backend/tests/error-handling.test.ts` | **8 / 8 PASSED** | Tampered JWT `401`, malformed JSON `400`, oversized PDF `413`, unconfigured Gemini `503`, quota `429`, embedding retry recovery, DB outage `503`, XML prompt-injection sanitization |
 | `backend/tests/rag-evaluation.test.ts` | **8 / 8 PASSED** | Phase 4 evaluation suite: PDF headings/tables/empty-page detection, context deduplication, direct QA, multi-chunk synthesis, balanced multi-document comparison, abstention, multi-turn follow-up anchoring, exact dates/numbers, PDF tables, and prompt-injection defense |
+| `backend/tests/phase5-security-lifecycle.test.ts` | **5 / 5 PASSED** | Phase 5 security & lifecycle suite: all 12 security scenarios (unauth, invalid/expired/password-revoked JWT, cross-user docs/downloads/deletions/conversations/citations, polyglot/exe/path-traversal uploads, prompt injection, obsolete versions, deleted docs) + complete lifecycle & failed storage deletion retry queue |
 
-**Total Automated Tests:** **36 passed, 0 failed** across 7 test files.
+**Total Automated Tests:** **41 passed, 0 failed** across 8 test files.
+
+---
+
+## 4c. Phase 5 Security, Privacy & Lifecycle Hardening Completed
+
+See [SECURITY_AUDIT.md](./SECURITY_AUDIT.md) for the complete security audit, remediations, and test matrix.
+
+- **Path Traversal & Polyglot Upload Hardening (`storage.ts`)**: Replaced silent `../` stripping with explicit `PATH_TRAVERSAL_BLOCKED` rejection; blocked executable/archive/HTML-JS polyglot headers (`MZ`, `ELF`, `PK`, `<!doctype`, `<html`, `<script`, `<?php`, `#!/`) and enforced `%PDF-1.x`/`%PDF-2.x` at file start.
+- **Session Revocation & JWT Claims (`auth.middleware.ts`, `auth.controller.ts`)**: Added `iss`/`aud` JWT verification and password-hash fingerprint (`pwdv`) so changing a password immediately revokes all older session cookies (`401 SESSION_REVOKED`).
+- **Response Cache Privacy & Headers (`app.ts`)**: Enforced `Cache-Control: private, no-store`, `Pragma: no-cache`, and `Referrer-Policy: no-referrer` on all API routes.
+- **Reliable Storage Deletion Cleanup (`storage.ts`, `document.service.ts`)**: Added persistent `.pending-deletions.json` queue and `retryPendingStorageCleanup()` for transient disk-deletion failures after atomic DB deletion.
+- **PostgreSQL Row Level Security (`20261210010000_rls_security_policies`)**: Added defense-in-depth RLS tenant isolation migration for `documents`, `document_chunks`, `conversations`, and `chat_messages`.
 
 ---
 
