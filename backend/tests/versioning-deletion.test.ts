@@ -87,6 +87,19 @@ describe('Document Versioning & Complete Deletion', () => {
     expect(chatV2.body.assistantMessage.content).not.toContain('14 calendar days');
     expect(chatV2.body.citations[0].documentVersion).toBe(2);
 
+    // Even if a client targets the superseded v1 ID in documentIds, it resolves to active v2 and never retrieves v1
+    const chatTargetingOldId = await request(ctx.app)
+      .post('/api/chat')
+      .set('Cookie', cookies)
+      .set('X-CSRF-Token', csrf)
+      .send({
+        question: 'How many days do customers have to request a refund?',
+        documentIds: [v1Id],
+      });
+    expect(chatTargetingOldId.status).toBe(200);
+    expect(chatTargetingOldId.body.assistantMessage.content).toContain('60 calendar days');
+    expect(chatTargetingOldId.body.citations[0].documentVersion).toBe(2);
+
     // Upload corrupted v3 -> must FAIL without corrupting active v2!
     const corruptV3 = Buffer.from('%PDF-1.7\ncorrupted version three %%EOF');
     const v3Res = await request(ctx.app)
