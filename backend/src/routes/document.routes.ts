@@ -19,6 +19,7 @@ export function createDocumentRoutes(
   );
   router.get('/', controller.list);
   router.get('/:id', controller.getById);
+  router.get('/:id/file', controller.getFile);
   router.delete('/:id', controller.delete);
   router.post(
     '/:id/versions',

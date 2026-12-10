@@ -7,7 +7,12 @@ import {
 import { ensureCsrfCookie } from '../middleware/csrf.middleware.js';
 import type { AuthService } from '../services/auth.service.js';
 import { UnauthorizedError } from '../utils/errors.js';
-import { loginSchema, registerSchema } from '../validators/auth.validator.js';
+import {
+  changePasswordSchema,
+  loginSchema,
+  registerSchema,
+  updateProfileSchema,
+} from '../validators/auth.validator.js';
 
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
@@ -75,5 +80,27 @@ export class AuthController {
   csrf = async (req: Request, res: Response): Promise<void> => {
     const csrfToken = ensureCsrfCookie(req, res);
     res.status(200).json({ csrfToken });
+  };
+
+  updateProfile = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const input = updateProfileSchema.parse(req.body);
+      const user = await this.authService.updateProfile(req.user.id, input);
+      res.status(200).json({ user });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  changePassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const input = changePasswordSchema.parse(req.body);
+      await this.authService.changePassword(req.user.id, input);
+      res.status(200).json({ message: 'Password updated successfully.' });
+    } catch (error) {
+      next(error);
+    }
   };
 }

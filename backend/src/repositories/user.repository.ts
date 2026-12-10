@@ -28,4 +28,22 @@ export class PrismaUserRepository implements UserRepository {
       where: { id },
     });
   }
+
+  async updateName(id: string, name: string): Promise<UserRecord | null> {
+    const existing = await prisma.user.findUnique({ where: { id } });
+    if (!existing) return null;
+    return prisma.user.update({
+      where: { id },
+      data: { name },
+    });
+  }
+
+  async updatePasswordHash(id: string, passwordHash: string): Promise<UserRecord | null> {
+    const existing = await prisma.user.findUnique({ where: { id } });
+    if (!existing) return null;
+    return prisma.user.update({
+      where: { id },
+      data: { passwordHash },
+    });
+  }
 }

@@ -131,4 +131,55 @@ describe('Authentication & Session Security API', () => {
       setCookies.some((c) => c.startsWith('documind_session=;') || c.includes('Expires=Thu, 01 Jan 1970'))
     ).toBe(true);
   });
+
+  it('updates profile name and changes password securely via authenticated endpoints', async () => {
+    const reg = await request(ctx.app).post('/api/auth/register').send({
+      name: 'Original Name',
+      email: 'settings@example.com',
+      password: 'Password123',
+    });
+
+    const cookies = extractCookies(reg.headers['set-cookie']);
+    const csrf = extractCsrfCookie(reg.headers['set-cookie']);
+
+    // Update profile name
+    const profileRes = await request(ctx.app)
+      .patch('/api/auth/me')
+      .set('Cookie', cookies)
+      .set('X-CSRF-Token', csrf)
+      .send({ name: 'Updated Name' });
+
+    expect(profileRes.status).toBe(200);
+    expect(profileRes.body.user.name).toBe('Updated Name');
+
+    // Reject wrong current password
+    const badChange = await request(ctx.app)
+      .post('/api/auth/change-password')
+      .set('Cookie', cookies)
+      .set('X-CSRF-Token', csrf)
+      .send({ currentPassword: 'WrongPassword1', newPassword: 'NewPassword456' });
+    expect(badChange.status).toBe(400);
+    expect(badChange.body.error.code).toBe('INVALID_CURRENT_PASSWORD');
+
+    // Succeed with valid current password
+    const goodChange = await request(ctx.app)
+      .post('/api/auth/change-password')
+      .set('Cookie', cookies)
+      .set('X-CSRF-Token', csrf)
+      .send({ currentPassword: 'Password123', newPassword: 'NewPassword456' });
+    expect(goodChange.status).toBe(200);
+
+    // Old password no longer works, new password works
+    const oldLogin = await request(ctx.app).post('/api/auth/login').send({
+      email: 'settings@example.com',
+      password: 'Password123',
+    });
+    expect(oldLogin.status).toBe(401);
+
+    const newLogin = await request(ctx.app).post('/api/auth/login').send({
+      email: 'settings@example.com',
+      password: 'NewPassword456',
+    });
+    expect(newLogin.status).toBe(200);
+  });
 });

@@ -2,7 +2,11 @@ import type { NextFunction, Request, Response } from 'express';
 import type { ConversationRepository } from '../repositories/interfaces.js';
 import type { RagService } from '../services/rag.service.js';
 import { NotFoundError, UnauthorizedError } from '../utils/errors.js';
-import { chatRequestSchema, createConversationSchema } from '../validators/chat.validator.js';
+import {
+  chatRequestSchema,
+  createConversationSchema,
+  renameConversationSchema,
+} from '../validators/chat.validator.js';
 import { uuidParamSchema } from '../validators/document.validator.js';
 
 export class ChatController {
@@ -60,6 +64,21 @@ export class ChatController {
 
       const messages = await this.conversationRepo.getMessages(conversation.id, req.user.id);
       res.status(200).json({ conversation, messages });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  renameConversation = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const { id } = uuidParamSchema.parse(req.params);
+      const input = renameConversationSchema.parse(req.body);
+      const conversation = await this.conversationRepo.updateTitle(id, req.user.id, input.title);
+      if (!conversation) {
+        throw new NotFoundError('Conversation not found.');
+      }
+      res.status(200).json({ conversation });
     } catch (error) {
       next(error);
     }

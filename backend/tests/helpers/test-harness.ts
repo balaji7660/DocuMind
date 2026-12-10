@@ -136,6 +136,20 @@ export class InMemoryTestDatabase {
       return null;
     },
     findById: async (id) => this.users.get(id) ?? null,
+    updateName: async (id, name) => {
+      const existing = this.users.get(id);
+      if (!existing) return null;
+      const updated = { ...existing, name, updatedAt: new Date() };
+      this.users.set(id, updated);
+      return updated;
+    },
+    updatePasswordHash: async (id, passwordHash) => {
+      const existing = this.users.get(id);
+      if (!existing) return null;
+      const updated = { ...existing, passwordHash, updatedAt: new Date() };
+      this.users.set(id, updated);
+      return updated;
+    },
   };
 
   documentRepo: DocumentRepository = {

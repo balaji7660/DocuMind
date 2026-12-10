@@ -9,6 +9,14 @@ export const createConversationSchema = z.object({
     .optional(),
 });
 
+export const renameConversationSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, 'Conversation title cannot be empty')
+    .max(200, 'Conversation title must be 200 characters or fewer'),
+});
+
 export const chatRequestSchema = z.object({
   question: z
     .string()

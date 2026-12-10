@@ -71,9 +71,22 @@ describe('Security & Multi-User Document Isolation', () => {
     expect(listB.status).toBe(200);
     expect(listB.body.documents).toHaveLength(0);
 
-    // 2. User B cannot fetch User A's doc metadata
+    // 2. User B cannot fetch User A's doc metadata or raw PDF file preview
     const getB = await request(ctx.app).get(`/api/documents/${docAId}`).set('Cookie', cookiesB);
     expect(getB.status).toBe(404);
+
+    const fileB = await request(ctx.app)
+      .get(`/api/documents/${docAId}/file`)
+      .set('Cookie', cookiesB);
+    expect(fileB.status).toBe(404);
+
+    // Confirm User A CAN preview their own PDF file
+    const fileA = await request(ctx.app)
+      .get(`/api/documents/${docAId}/file`)
+      .set('Cookie', cookiesA);
+    expect(fileA.status).toBe(200);
+    expect(fileA.headers['content-type']).toContain('application/pdf');
+    expect(fileA.headers['cache-control']).toContain('no-store');
 
     // 3. User B cannot list User A's doc versions
     const versionsB = await request(ctx.app)

@@ -12,6 +12,7 @@ export function createConversationRoutes(
   router.get('/', controller.listConversations);
   router.post('/', controller.createConversation);
   router.get('/:id', controller.getConversation);
+  router.patch('/:id', controller.renameConversation);
   router.delete('/:id', controller.deleteConversation);
 
   return router;

@@ -13,6 +13,8 @@ export function createAuthRoutes(
   router.post('/login', authRateLimiter, controller.login);
   router.post('/logout', controller.logout);
   router.get('/me', requireAuth, controller.me);
+  router.patch('/me', requireAuth, controller.updateProfile);
+  router.post('/change-password', requireAuth, authRateLimiter, controller.changePassword);
 
   return router;
 }

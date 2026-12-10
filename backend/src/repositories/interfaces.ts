@@ -16,6 +16,8 @@ export interface UserRepository {
   create(data: { name: string; email: string; passwordHash: string }): Promise<UserRecord>;
   findByEmail(email: string): Promise<UserRecord | null>;
   findById(id: string): Promise<UserRecord | null>;
+  updateName(id: string, name: string): Promise<UserRecord | null>;
+  updatePasswordHash(id: string, passwordHash: string): Promise<UserRecord | null>;
 }
 
 export interface CreateDocumentInput {

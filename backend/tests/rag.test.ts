@@ -129,5 +129,14 @@ describe('RAG Retrieval, Citations & Prompt Injection Defenses', () => {
       'USER',
       'ASSISTANT',
     ]);
+
+    // Rename conversation via PATCH /api/conversations/:id
+    const renamed = await request(ctx.app)
+      .patch(`/api/conversations/${convId}`)
+      .set('Cookie', cookies)
+      .set('X-CSRF-Token', csrf)
+      .send({ title: 'Employee Benefits Q&A' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.conversation.title).toBe('Employee Benefits Q&A');
   });
 });

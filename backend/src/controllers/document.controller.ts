@@ -107,4 +107,21 @@ export class DocumentController {
       next(error);
     }
   };
+
+  getFile = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const { id } = uuidParamSchema.parse(req.params);
+      const file = await this.documentService.getDocumentFile(req.user.id, id);
+
+      const safeFilename = file.filename.replace(/["\\\r\n]/g, '_');
+      res.setHeader('Content-Type', file.mimeType);
+      res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.status(200).send(file.buffer);
+    } catch (error) {
+      next(error);
+    }
+  };
 }

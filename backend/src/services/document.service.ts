@@ -290,6 +290,27 @@ export class DocumentService {
     return versions.map(toPublicDocument);
   }
 
+  async getDocumentFile(
+    userId: string,
+    documentId: string
+  ): Promise<{ filename: string; mimeType: string; buffer: Buffer }> {
+    const doc = await this.documentRepo.findByIdForUser(documentId, userId);
+    if (!doc) {
+      throw new NotFoundError('Document not found.');
+    }
+
+    try {
+      const buffer = await this.storage.readUserPdf(doc.storagePath);
+      return {
+        filename: doc.filename,
+        mimeType: doc.mimeType || 'application/pdf',
+        buffer,
+      };
+    } catch {
+      throw new NotFoundError('Stored PDF file could not be found.');
+    }
+  }
+
   async deleteDocument(userId: string, documentId: string): Promise<{ deletedVersions: number }> {
     const doc = await this.documentRepo.findByIdForUser(documentId, userId);
     if (!doc) {
