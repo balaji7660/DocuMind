@@ -1,7 +1,7 @@
 # DocuMind — Development Status, Backend Integration & Phase 3 UI/UX Report
 
 > **Last Updated:** December 10, 2026  
-> **Scope:** Phases 1–5 — Full-Stack RAG Platform, Backend Integration Hardening, Premium SaaS UI/UX + PDF Previewer, Advanced RAG Engineering, and Security & Document Lifecycle Hardening.
+> **Scope:** Phases 1–6 — Full-Stack RAG Platform, Backend Integration Hardening, Premium SaaS UI/UX + PDF Previewer, Advanced RAG Engineering, Security & Document Lifecycle Hardening, and Complete QA, Performance Optimization & E2E Testing.
 
 ---
 
@@ -92,8 +92,19 @@
 | `backend/tests/error-handling.test.ts` | **8 / 8 PASSED** | Tampered JWT `401`, malformed JSON `400`, oversized PDF `413`, unconfigured Gemini `503`, quota `429`, embedding retry recovery, DB outage `503`, XML prompt-injection sanitization |
 | `backend/tests/rag-evaluation.test.ts` | **8 / 8 PASSED** | Phase 4 evaluation suite: PDF headings/tables/empty-page detection, context deduplication, direct QA, multi-chunk synthesis, balanced multi-document comparison, abstention, multi-turn follow-up anchoring, exact dates/numbers, PDF tables, and prompt-injection defense |
 | `backend/tests/phase5-security-lifecycle.test.ts` | **5 / 5 PASSED** | Phase 5 security & lifecycle suite: all 12 security scenarios (unauth, invalid/expired/password-revoked JWT, cross-user docs/downloads/deletions/conversations/citations, polyglot/exe/path-traversal uploads, prompt injection, obsolete versions, deleted docs) + complete lifecycle & failed storage deletion retry queue |
+| `backend/tests/rag-benchmark-15.test.ts` | **16 / 16 PASSED** | Phase 6 16-question RAG accuracy benchmark across 7-trait PDFs (direct, multi-chunk, dates, numbers, PDF tables, multi-doc, abstention, ambiguous follow-up, prompt injection) |
+| `frontend/e2e/app.spec.ts` (Playwright Chrome) | **3 / 3 PASSED** | Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`375x812`) zero-overflow verification, auth route guards & form validation, and complete 13-step E2E journey (Register -> Login -> Upload v1 -> Chat & Citations -> PDF Preview Modal -> Upload v2 -> Settings -> Permanent Delete) |
 
-**Total Automated Tests:** **41 passed, 0 failed** across 8 test files.
+**Total Automated Tests:** **60 passed, 0 failed** (57 backend Vitest/Supertest tests across 9 files + 3 Playwright Chrome E2E tests).
+
+---
+
+## 4d. Phase 6 QA, Performance Optimization & E2E Testing Completed
+
+See [QA_REPORT.md](./QA_REPORT.md) and [RAG_TEST_RESULTS.md](./RAG_TEST_RESULTS.md) for full test matrices, bug fixes, and metrics.
+
+- **Performance Optimizations**: Added `page.cleanup()` per PDF page in `PdfJsExtractor` to bound memory on large PDFs, added a bounded 60-second TTL cache for `RETRIEVAL_QUERY` embeddings in `GeminiEmbeddingService`, wired document pagination controls (`DocumentTable.tsx`, `/documents`), and paused background polling when browser tabs are hidden (`document.hidden`).
+- **E2E Browser Verification**: Added Playwright (`frontend/playwright.config.ts`, `frontend/e2e/app.spec.ts`, `backend/tests/helpers/e2e-server.ts`) and executed all 3 suites in Google Chrome.
 
 ---
 
