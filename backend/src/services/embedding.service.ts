@@ -1,0 +1,206 @@
+import { GoogleGenAI } from '@google/genai';
+import { env } from '../config/env.js';
+import { ExternalServiceError } from '../utils/errors.js';
+import { logger } from '../utils/logger.js';
+
+export type EmbeddingTaskType = 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY';
+
+export interface EmbeddingProvider {
+  embedText(text: string, taskType: EmbeddingTaskType): Promise<number[]>;
+  embedBatch(texts: string[], taskType: EmbeddingTaskType): Promise<number[][]>;
+}
+
+function normalizeVector(values: number[]): number[] {
+  let normSq = 0;
+  for (const v of values) {
+    normSq += v * v;
+  }
+  const norm = Math.sqrt(normSq);
+  if (norm === 0 || !Number.isFinite(norm)) return values;
+  return values.map((v) => v / norm);
+}
+
+function isRetryableError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  const status = (error as { status?: number })?.status;
+  return (
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    message.includes('rate limit') ||
+    message.includes('resource_exhausted') ||
+    message.includes('timeout')
+  );
+}
+
+function isQuotaError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  const status = (error as { status?: number })?.status;
+  return (
+    status === 429 ||
+    message.includes('quota') ||
+    message.includes('resource_exhausted') ||
+    message.includes('rate limit')
+  );
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export class GeminiEmbeddingService implements EmbeddingProvider {
+  private client: GoogleGenAI | null = null;
+  private readonly model: string;
+  private readonly dimensions: number;
+  private readonly timeoutMs: number;
+
+  constructor(options?: {
+    apiKey?: string;
+    model?: string;
+    dimensions?: number;
+    timeoutMs?: number;
+  }) {
+    const apiKey = options?.apiKey ?? env.GEMINI_API_KEY;
+    this.model = options?.model ?? env.GEMINI_EMBEDDING_MODEL;
+    this.dimensions = options?.dimensions ?? env.EMBEDDING_DIMENSIONS;
+    this.timeoutMs = options?.timeoutMs ?? env.GEMINI_REQUEST_TIMEOUT_MS;
+
+    if (apiKey && apiKey !== 'your_gemini_api_key') {
+      this.client = new GoogleGenAI({ apiKey });
+    }
+  }
+
+  private getClient(): GoogleGenAI {
+    if (!this.client) {
+      throw new ExternalServiceError(
+        'Google Gemini API key is not configured. Please set GEMINI_API_KEY in your environment variables.',
+        503,
+        'GEMINI_NOT_CONFIGURED'
+      );
+    }
+    return this.client;
+  }
+
+  async embedText(text: string, taskType: EmbeddingTaskType): Promise<number[]> {
+    const [vector] = await this.embedBatch([text], taskType);
+    return vector;
+  }
+
+  async embedBatch(texts: string[], taskType: EmbeddingTaskType): Promise<number[][]> {
+    if (texts.length === 0) return [];
+
+    const client = this.getClient();
+    const BATCH_SIZE = 20;
+    const allVectors: number[][] = [];
+
+    for (let i = 0; i < texts.length; i += BATCH_SIZE) {
+      const batch = texts.slice(i, i + BATCH_SIZE);
+      const vectors = await this.embedSingleBatch(client, batch, taskType);
+      allVectors.push(...vectors);
+    }
+
+    return allVectors;
+  }
+
+  private async embedSingleBatch(
+    client: GoogleGenAI,
+    batch: string[],
+    taskType: EmbeddingTaskType
+  ): Promise<number[][]> {
+    const maxRetries = 3;
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        const response = await withTimeout(
+          client.models.embedContent({
+            model: this.model,
+            contents: batch,
+            config: {
+              taskType,
+              outputDimensionality: this.dimensions,
+            },
+          }),
+          this.timeoutMs,
+          'Gemini embedding generation'
+        );
+
+        const embeddings = response.embeddings;
+        if (!embeddings || embeddings.length !== batch.length) {
+          throw new ExternalServiceError(
+            'Gemini returned an incomplete set of embeddings.',
+            502,
+            'GEMINI_EMBEDDING_INCOMPLETE'
+          );
+        }
+
+        return embeddings.map((e) => {
+          const values = e.values;
+          if (!values || values.length !== this.dimensions) {
+            throw new ExternalServiceError(
+              `Unexpected embedding vector dimension: expected ${this.dimensions}, received ${values?.length ?? 0}.`,
+              502,
+              'GEMINI_EMBEDDING_DIMENSION_MISMATCH'
+            );
+          }
+          return normalizeVector(values);
+        });
+      } catch (error) {
+        lastError = error;
+        if (error instanceof ExternalServiceError) {
+          throw error;
+        }
+
+        if (attempt < maxRetries && isRetryableError(error)) {
+          const backoffMs = Math.min(1000 * 2 ** (attempt - 1) + Math.random() * 250, 8000);
+          logger.warn('Retrying Gemini embedding generation after transient error', {
+            attempt,
+            batchSize: batch.length,
+            backoffMs: Math.round(backoffMs),
+          });
+          await sleep(backoffMs);
+          continue;
+        }
+
+        break;
+      }
+    }
+
+    logger.error('Gemini embedding generation failed', {
+      model: this.model,
+      error: lastError instanceof Error ? lastError.message : String(lastError),
+    });
+
+    if (isQuotaError(lastError)) {
+      throw new ExternalServiceError(
+        'Gemini API embedding quota or rate limit exceeded. Please wait briefly or verify your API key quota.',
+        429,
+        'GEMINI_QUOTA_EXCEEDED'
+      );
+    }
+
+    throw new ExternalServiceError(
+      'Failed to generate document embeddings using Gemini API.',
+      502,
+      'GEMINI_EMBEDDING_FAILED'
+    );
+  }
+}

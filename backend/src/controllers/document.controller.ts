@@ -1,0 +1,110 @@
+import type { NextFunction, Request, Response } from 'express';
+import type { DocumentService } from '../services/document.service.js';
+import { BadRequestError, UnauthorizedError } from '../utils/errors.js';
+import {
+  listDocumentsQuerySchema,
+  uuidParamSchema,
+} from '../validators/document.validator.js';
+
+export class DocumentController {
+  constructor(private readonly documentService: DocumentService) {}
+
+  upload = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      if (!req.file) {
+        throw new BadRequestError('Please attach a PDF file under the "file" field.', 'FILE_REQUIRED');
+      }
+
+      const document = await this.documentService.uploadDocument(req.user.id, {
+        originalname: req.file.originalname,
+        mimetype: req.file.mimetype,
+        size: req.file.size,
+        buffer: req.file.buffer,
+      });
+
+      res.status(201).json({ document });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  list = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const query = listDocumentsQuerySchema.parse(req.query);
+      const result = await this.documentService.listDocuments(req.user.id, query);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getById = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const { id } = uuidParamSchema.parse(req.params);
+      const result = await this.documentService.getDocument(req.user.id, id);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  delete = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const { id } = uuidParamSchema.parse(req.params);
+      const result = await this.documentService.deleteDocument(req.user.id, id);
+      res.status(200).json({
+        message: 'Document and all associated data permanently deleted.',
+        ...result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  uploadVersion = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const { id } = uuidParamSchema.parse(req.params);
+      if (!req.file) {
+        throw new BadRequestError('Please attach a PDF file under the "file" field.', 'FILE_REQUIRED');
+      }
+
+      const document = await this.documentService.uploadNewVersion(req.user.id, id, {
+        originalname: req.file.originalname,
+        mimetype: req.file.mimetype,
+        size: req.file.size,
+        buffer: req.file.buffer,
+      });
+
+      res.status(201).json({ document });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getVersions = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const { id } = uuidParamSchema.parse(req.params);
+      const versions = await this.documentService.getDocumentVersions(req.user.id, id);
+      res.status(200).json({ versions });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  retry = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const { id } = uuidParamSchema.parse(req.params);
+      const document = await this.documentService.retryProcessing(req.user.id, id);
+      res.status(200).json({ document });
+    } catch (error) {
+      next(error);
+    }
+  };
+}
