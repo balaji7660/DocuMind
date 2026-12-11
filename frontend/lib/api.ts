@@ -145,56 +145,73 @@ async function request<T>(
 async function uploadWithProgress<T>(
   path: string,
   file: File,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  allowCsrfRetry = true
 ): Promise<T> {
   const csrf = await ensureCsrfToken();
 
-  return new Promise<T>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${API_BASE}${path}`, true);
-    xhr.withCredentials = true;
+  const attempt = (): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE}${path}`, true);
+      xhr.withCredentials = true;
 
-    if (csrf) {
-      xhr.setRequestHeader('X-CSRF-Token', csrf);
+      if (csrf) {
+        xhr.setRequestHeader('X-CSRF-Token', csrf);
+      }
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) {
+          const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
+          onProgress(pct);
+        }
+      };
+
+      xhr.onload = () => {
+        const headerCsrf = xhr.getResponseHeader('X-CSRF-Token');
+        if (headerCsrf) {
+          setCsrfToken(headerCsrf);
+        }
+
+        let parsed: unknown = null;
+        try {
+          parsed = JSON.parse(xhr.responseText);
+        } catch {
+          parsed = null;
+        }
+
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(parsed as T);
+        } else {
+          const errObj = (parsed as { error?: { message?: string; code?: string } })?.error;
+          reject(
+            new ApiError(
+              errObj?.message || `Upload failed with status ${xhr.status}`,
+              xhr.status,
+              errObj?.code || 'UPLOAD_FAILED'
+            )
+          );
+        }
+      };
+
+      xhr.onerror = () => {
+        reject(new ApiError('Network error while uploading PDF. Please check your connection.', 0, 'NETWORK_ERROR'));
+      };
+
+      const formData = new FormData();
+      formData.append('file', file);
+      xhr.send(formData);
+    });
+
+  try {
+    return await attempt();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 403 && err.code === 'CSRF_INVALID' && allowCsrfRetry) {
+      await ensureCsrfToken(true);
+      return uploadWithProgress<T>(path, file, onProgress, false);
     }
-
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && onProgress) {
-        const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
-        onProgress(pct);
-      }
-    };
-
-    xhr.onload = () => {
-      let parsed: unknown = null;
-      try {
-        parsed = JSON.parse(xhr.responseText);
-      } catch {
-        parsed = null;
-      }
-
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve(parsed as T);
-      } else {
-        const errObj = (parsed as { error?: { message?: string; code?: string } })?.error;
-        reject(
-          new ApiError(
-            errObj?.message || `Upload failed with status ${xhr.status}`,
-            xhr.status,
-            errObj?.code || 'UPLOAD_FAILED'
-          )
-        );
-      }
-    };
-
-    xhr.onerror = () => {
-      reject(new ApiError('Network error while uploading PDF. Please check your connection.', 0, 'NETWORK_ERROR'));
-    };
-
-    const formData = new FormData();
-    formData.append('file', file);
-    xhr.send(formData);
-  });
+    throw err;
+  }
 }
 
 export interface HealthStatus {

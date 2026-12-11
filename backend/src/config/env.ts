@@ -24,6 +24,7 @@ const envSchema = z.object({
     .enum(['true', 'false'])
     .optional()
     .transform((v) => (v === undefined ? undefined : v === 'true')),
+  COOKIE_SAME_SITE: z.enum(['lax', 'none', 'strict']).optional(),
 
   GEMINI_API_KEY: z.string().default(''),
   GEMINI_CHAT_MODEL: z.string().default('gemini-3.5-flash-lite'),
@@ -60,15 +61,27 @@ if (
   );
 }
 
+const resolvedCookieSecure =
+  parsed.data.COOKIE_SECURE !== undefined
+    ? parsed.data.COOKIE_SECURE
+    : parsed.data.NODE_ENV === 'production';
+
+const cookieSameSite: 'lax' | 'none' | 'strict' =
+  parsed.data.COOKIE_SAME_SITE ??
+  (parsed.data.NODE_ENV === 'production' && resolvedCookieSecure ? 'none' : 'lax');
+
+// Browsers reject SameSite=None without Secure; enforce Secure whenever SameSite=None
+const cookieSecure = cookieSameSite === 'none' ? true : resolvedCookieSecure;
+const cookiePartitioned = cookieSameSite === 'none';
+
 export const env = {
   ...parsed.data,
   allowedOrigins,
   isProduction: parsed.data.NODE_ENV === 'production',
   isTest: parsed.data.NODE_ENV === 'test',
-  cookieSecure:
-    parsed.data.COOKIE_SECURE !== undefined
-      ? parsed.data.COOKIE_SECURE
-      : parsed.data.NODE_ENV === 'production',
+  cookieSecure,
+  cookieSameSite,
+  cookiePartitioned,
   maxFileSizeBytes: Math.round(parsed.data.MAX_FILE_SIZE_MB * 1024 * 1024),
   resolvedStorageDir: path.resolve(process.cwd(), parsed.data.STORAGE_DIR),
 } as const;
