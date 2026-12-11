@@ -34,7 +34,7 @@ export function VersionUploadModal({ document, onClose, onSuccess }: VersionUplo
     setProgress(0);
 
     try {
-      const { document: newDoc } = await api.documents.uploadVersion(
+      const { document: newDoc } = await api.documents.replace(
         document.id,
         selectedFile,
         (pct) => setProgress(pct)
@@ -53,10 +53,10 @@ export function VersionUploadModal({ document, onClose, onSuccess }: VersionUplo
     <Modal
       open={Boolean(document)}
       onClose={handleClose}
-      title="Upload New Document Version"
+      title="Replace Document (Upload New Version)"
       description={
         document
-          ? `Uploading v${document.version + 1} for "${document.filename}". If processing fails, the current active version remains intact.`
+          ? `Replacing "${document.filename}" with v${document.version + 1}. New chunks and Gemini embeddings activate atomically only after processing succeeds, and v${document.version} chunks are purged so old answers can never appear. If processing fails, v${document.version} stays active.`
           : undefined
       }
     >
@@ -125,7 +125,7 @@ export function VersionUploadModal({ document, onClose, onSuccess }: VersionUplo
             className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {uploading && <Loader2 className="h-4 w-4 animate-spin" />}
-            Upload v{(document?.version ?? 1) + 1}
+            Replace with v{(document?.version ?? 1) + 1}
           </button>
         </div>
       </div>

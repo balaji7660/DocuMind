@@ -36,6 +36,9 @@ export function CitationCard({ citation, onOpenPreview, compact = false }: Citat
           <span className="truncate text-xs font-semibold text-slate-900 hover:text-blue-700">
             {citation.filename}
           </span>
+          <span className="shrink-0 rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+            v{citation.documentVersion}
+          </span>
           <span className="shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700">
             Page {citation.pageNumber}
           </span>

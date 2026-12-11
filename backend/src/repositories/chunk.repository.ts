@@ -106,6 +106,7 @@ export class PrismaChunkRepository implements ChunkRepository {
         AND d.user_id = ${params.userId}::uuid
         AND d.is_active = true
         AND d.status = 'COMPLETED'
+        AND dc.document_version = d.version
         AND dc.embedding IS NOT NULL
         ${docFilterSql}
         AND (1 - (dc.embedding <=> ${vectorLiteral}::vector)) >= ${params.similarityThreshold}

@@ -327,10 +327,26 @@ export const api = {
 
       return response.arrayBuffer();
     },
+    checkFilename: (filename: string) =>
+      request<{
+        exists: boolean;
+        sanitizedFilename: string;
+        existingDocument: DocumentItem | null;
+      }>(`/api/documents/check-filename?filename=${encodeURIComponent(filename)}`),
     getVersions: (id: string) =>
       request<{ versions: DocumentItem[] }>(`/api/documents/${id}/versions`),
     upload: (file: File, onProgress?: (percent: number) => void) =>
-      uploadWithProgress<{ document: DocumentItem }>('/api/documents/upload', file, onProgress),
+      uploadWithProgress<{
+        document: DocumentItem;
+        replacedExisting?: boolean;
+        duplicateOf?: DocumentItem | null;
+      }>('/api/documents/upload', file, onProgress),
+    replace: (documentId: string, file: File, onProgress?: (percent: number) => void) =>
+      uploadWithProgress<{ document: DocumentItem }>(
+        `/api/documents/${documentId}/replace`,
+        file,
+        onProgress
+      ),
     uploadVersion: (documentId: string, file: File, onProgress?: (percent: number) => void) =>
       uploadWithProgress<{ document: DocumentItem }>(
         `/api/documents/${documentId}/versions`,

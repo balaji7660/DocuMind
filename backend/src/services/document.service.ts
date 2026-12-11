@@ -7,14 +7,17 @@ import {
   type DocumentStats,
   type PublicDocument,
 } from '../types/index.js';
-import { BadRequestError, NotFoundError } from '../utils/errors.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import {
   assertPdfMagicBytes,
   sanitizeDisplayFilename,
   type FileStorage,
 } from '../utils/storage.js';
-import type { ListDocumentsQuery } from '../validators/document.validator.js';
+import type {
+  ListDocumentsQuery,
+  UploadDocumentOptions,
+} from '../validators/document.validator.js';
 import { chunkPdfPages } from './chunking.service.js';
 import type { EmbeddingProvider } from './embedding.service.js';
 import type { PdfExtractor } from './pdf.service.js';
@@ -35,9 +38,79 @@ export class DocumentService {
     private readonly options?: { awaitProcessing?: boolean }
   ) {}
 
+  async checkFilenameMatch(
+    userId: string,
+    rawFilename: string
+  ): Promise<{
+    exists: boolean;
+    sanitizedFilename: string;
+    existingDocument: PublicDocument | null;
+  }> {
+    const sanitizedFilename = sanitizeDisplayFilename(rawFilename);
+    const existing = await this.documentRepo.findExistingByFilenameForUser(
+      sanitizedFilename,
+      userId
+    );
+    return {
+      exists: Boolean(existing),
+      sanitizedFilename,
+      existingDocument: existing ? toPublicDocument(existing) : null,
+    };
+  }
+
   async uploadDocument(userId: string, file: UploadFileInput): Promise<PublicDocument> {
+    const { document } = await this.uploadDocumentWithOptions(userId, file);
+    return document;
+  }
+
+  async uploadDocumentWithOptions(
+    userId: string,
+    file: UploadFileInput,
+    options?: Partial<UploadDocumentOptions>
+  ): Promise<{
+    document: PublicDocument;
+    replacedExisting: boolean;
+    duplicateOf: PublicDocument | null;
+  }> {
     assertPdfMagicBytes(file.buffer);
     const filename = sanitizeDisplayFilename(file.originalname);
+
+    if (options?.replaceDocumentId) {
+      const target = await this.documentRepo.findByIdForUser(options.replaceDocumentId, userId);
+      if (!target) {
+        throw new NotFoundError('Document to replace was not found.');
+      }
+      const replaced = await this.uploadNewVersion(userId, target.id, file);
+      return {
+        document: replaced,
+        replacedExisting: true,
+        duplicateOf: toPublicDocument(target),
+      };
+    }
+
+    const existingMatch = await this.documentRepo.findExistingByFilenameForUser(filename, userId);
+    const onConflict = options?.onConflict ?? 'create_new';
+
+    if (existingMatch && onConflict === 'reject') {
+      const err = new ConflictError(
+        `A document named "${existingMatch.filename}" already exists (v${existingMatch.version}). Confirm replacement to upload v${existingMatch.version + 1}.`,
+        'DUPLICATE_DOCUMENT_FILENAME'
+      );
+      (err as { details?: unknown }).details = {
+        existingDocument: toPublicDocument(existingMatch),
+      };
+      throw err;
+    }
+
+    if (existingMatch && onConflict === 'replace') {
+      const replaced = await this.uploadNewVersion(userId, existingMatch.id, file);
+      return {
+        document: replaced,
+        replacedExisting: true,
+        duplicateOf: toPublicDocument(existingMatch),
+      };
+    }
+
     const storagePath = await this.storage.saveUserPdf(userId, file.buffer);
     const logicalDocumentId = crypto.randomUUID();
 
@@ -55,7 +128,11 @@ export class DocumentService {
 
     if (this.options?.awaitProcessing) {
       const processed = await this.processDocument(doc.id, userId);
-      return toPublicDocument(processed);
+      return {
+        document: toPublicDocument(processed),
+        replacedExisting: false,
+        duplicateOf: existingMatch ? toPublicDocument(existingMatch) : null,
+      };
     }
 
     // Trigger asynchronous processing pipeline without blocking HTTP response
@@ -66,7 +143,11 @@ export class DocumentService {
       });
     });
 
-    return toPublicDocument(doc);
+    return {
+      document: toPublicDocument(doc),
+      replacedExisting: false,
+      duplicateOf: existingMatch ? toPublicDocument(existingMatch) : null,
+    };
   }
 
   async uploadNewVersion(
@@ -82,22 +163,23 @@ export class DocumentService {
     assertPdfMagicBytes(file.buffer);
     const filename = sanitizeDisplayFilename(file.originalname);
     const storagePath = await this.storage.saveUserPdf(userId, file.buffer);
-    const latestVersion = await this.documentRepo.getLatestVersionNumber(
-      existing.logicalDocumentId,
-      userId
-    );
 
-    const newVersionDoc = await this.documentRepo.create({
-      userId,
-      logicalDocumentId: existing.logicalDocumentId,
-      filename,
-      version: latestVersion + 1,
-      isActive: false, // Never active until processing succeeds!
-      status: 'UPLOADED',
-      storagePath,
-      fileSize: file.size,
-      mimeType: 'application/pdf',
-    });
+    let newVersionDoc: DocumentRecord;
+    try {
+      newVersionDoc = await this.documentRepo.createNextVersionAtomically({
+        userId,
+        logicalDocumentId: existing.logicalDocumentId,
+        filename,
+        status: 'UPLOADED',
+        storagePath,
+        fileSize: file.size,
+        mimeType: 'application/pdf',
+      });
+    } catch (error) {
+      // Remove the saved PDF file if atomic version creation rejected (e.g. concurrent replacement)
+      await this.storage.deleteUserPdf(storagePath).catch(() => undefined);
+      throw error;
+    }
 
     if (this.options?.awaitProcessing) {
       const processed = await this.processDocument(newVersionDoc.id, userId);
@@ -123,6 +205,27 @@ export class DocumentService {
       throw new BadRequestError(
         `Cannot retry processing for a document with status ${doc.status}.`,
         'INVALID_RETRY_STATE'
+      );
+    }
+
+    const siblings = await this.documentRepo.findByLogicalIdForUser(doc.logicalDocumentId, userId);
+    const newerActive = siblings.find(
+      (s) => s.id !== doc.id && s.version > doc.version && s.isActive && s.status === 'COMPLETED'
+    );
+    if (newerActive) {
+      throw new ConflictError(
+        `Cannot retry v${doc.version} because newer version v${newerActive.version} is already active.`,
+        'SUPERSEDED_VERSION'
+      );
+    }
+
+    const otherInFlight = siblings.find(
+      (s) => s.id !== doc.id && (s.status === 'UPLOADED' || s.status === 'PROCESSING')
+    );
+    if (otherInFlight) {
+      throw new ConflictError(
+        `Version v${otherInFlight.version} is currently being processed. Please wait for it to finish.`,
+        'REPLACEMENT_IN_PROGRESS'
       );
     }
 

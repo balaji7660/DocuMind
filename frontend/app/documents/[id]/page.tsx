@@ -168,7 +168,7 @@ export default function DocumentDetailPage() {
                     className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                   >
                     <GitBranch className="h-4 w-4" />
-                    Upload New Version
+                    Replace Document (v{doc.version + 1})
                   </button>
                   <button
                     type="button"

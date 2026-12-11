@@ -34,8 +34,21 @@ export interface CreateDocumentInput {
 
 export interface DocumentRepository {
   create(data: CreateDocumentInput): Promise<DocumentRecord>;
+  /**
+   * Serializes version creation for a logical document, rejecting duplicate
+   * simultaneous in-flight replacements (UPLOADED/PROCESSING) with 409 Conflict
+   * and atomically allocating MAX(version) + 1.
+   */
+  createNextVersionAtomically(
+    data: Omit<CreateDocumentInput, 'version' | 'isActive'>
+  ): Promise<DocumentRecord>;
   findByIdForUser(id: string, userId: string): Promise<DocumentRecord | null>;
   findByLogicalIdForUser(logicalDocumentId: string, userId: string): Promise<DocumentRecord[]>;
+  /**
+   * Finds an existing logical document for this user with a case-insensitive exact
+   * filename match, preferring the active completed version (or latest version).
+   */
+  findExistingByFilenameForUser(filename: string, userId: string): Promise<DocumentRecord | null>;
   getLatestVersionNumber(logicalDocumentId: string, userId: string): Promise<number>;
   listForUser(
     userId: string,

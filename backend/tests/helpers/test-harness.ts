@@ -26,6 +26,7 @@ import type {
   RetrievedChunk,
   UserRecord,
 } from '../../src/types/index.js';
+import { ConflictError, NotFoundError } from '../../src/utils/errors.js';
 import { LocalPrivateFileStorage } from '../../src/utils/storage.js';
 import type { ListDocumentsQuery } from '../../src/validators/document.validator.js';
 
@@ -138,6 +139,25 @@ export class InMemoryTestDatabase {
   chunks = new Map<string, StoredChunk>();
   conversations = new Map<string, ConversationRecord>();
   messages = new Map<string, ChatMessageRecord>();
+  private versionLocks = new Map<string, Promise<void>>();
+
+  private async withLogicalLock<T>(logicalDocumentId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.versionLocks.get(logicalDocumentId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.versionLocks.set(
+      logicalDocumentId,
+      prev.then(() => gate)
+    );
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
 
   userRepo: UserRepository = {
     create: async (data) => {
@@ -200,6 +220,48 @@ export class InMemoryTestDatabase {
       this.documents.set(rec.id, rec);
       return rec;
     },
+    createNextVersionAtomically: async (data) => {
+      return this.withLogicalLock(data.logicalDocumentId, async () => {
+        for (const d of this.documents.values()) {
+          if (
+            d.logicalDocumentId === data.logicalDocumentId &&
+            d.userId === data.userId &&
+            (d.status === 'UPLOADED' || d.status === 'PROCESSING')
+          ) {
+            throw new ConflictError(
+              `Version v${d.version} of this document is currently being processed. Please wait for it to finish before uploading another replacement.`,
+              'REPLACEMENT_IN_PROGRESS'
+            );
+          }
+        }
+        let max = 0;
+        for (const d of this.documents.values()) {
+          if (d.logicalDocumentId === data.logicalDocumentId && d.userId === data.userId && d.version > max) {
+            max = d.version;
+          }
+        }
+        const now = new Date();
+        const rec: DocumentRecord = {
+          id: crypto.randomUUID(),
+          userId: data.userId,
+          logicalDocumentId: data.logicalDocumentId,
+          filename: data.filename,
+          version: max + 1,
+          isActive: false,
+          status: data.status,
+          errorMessage: null,
+          pageCount: null,
+          chunkCount: 0,
+          storagePath: data.storagePath,
+          fileSize: data.fileSize,
+          mimeType: data.mimeType,
+          createdAt: now,
+          updatedAt: now,
+        };
+        this.documents.set(rec.id, rec);
+        return rec;
+      });
+    },
     findByIdForUser: async (id, userId) => {
       const doc = this.documents.get(id);
       return doc && doc.userId === userId ? doc : null;
@@ -208,6 +270,17 @@ export class InMemoryTestDatabase {
       return Array.from(this.documents.values())
         .filter((d) => d.logicalDocumentId === logicalDocumentId && d.userId === userId)
         .sort((a, b) => b.version - a.version);
+    },
+    findExistingByFilenameForUser: async (filename, userId) => {
+      const target = filename.toLowerCase();
+      const matches = Array.from(this.documents.values())
+        .filter((d) => d.userId === userId && d.filename.toLowerCase() === target)
+        .sort((a, b) => {
+          if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+          if (a.version !== b.version) return b.version - a.version;
+          return b.createdAt.getTime() - a.createdAt.getTime();
+        });
+      return matches[0] ?? null;
     },
     getLatestVersionNumber: async (logicalDocumentId, userId) => {
       let max = 0;
@@ -296,47 +369,64 @@ export class InMemoryTestDatabase {
       return updated;
     },
     activateVersionAtomically: async (params) => {
-      const doc = this.documents.get(params.documentId);
-      if (!doc || doc.userId !== params.userId) {
-        throw new Error('Document not found');
-      }
+      return this.withLogicalLock(params.logicalDocumentId, async () => {
+        const doc = this.documents.get(params.documentId);
+        if (!doc || doc.userId !== params.userId) {
+          throw new NotFoundError('Document not found');
+        }
 
-      // Remove existing chunks for target doc
-      for (const [cid, c] of this.chunks.entries()) {
-        if (c.documentId === params.documentId) this.chunks.delete(cid);
-      }
-
-      // Insert new chunks
-      for (const chunk of params.chunks) {
-        const id = crypto.randomUUID();
-        this.chunks.set(id, { ...chunk, id, createdAt: new Date() });
-      }
-
-      // Deactivate older versions & prune their chunks
-      for (const [did, d] of this.documents.entries()) {
-        if (
-          d.logicalDocumentId === params.logicalDocumentId &&
-          d.userId === params.userId &&
-          did !== params.documentId
-        ) {
-          this.documents.set(did, { ...d, isActive: false, updatedAt: new Date() });
-          for (const [cid, c] of this.chunks.entries()) {
-            if (c.documentId === did) this.chunks.delete(cid);
+        for (const d of this.documents.values()) {
+          if (
+            d.logicalDocumentId === params.logicalDocumentId &&
+            d.userId === params.userId &&
+            d.isActive &&
+            d.status === 'COMPLETED' &&
+            d.version > doc.version
+          ) {
+            throw new ConflictError(
+              `Cannot activate v${doc.version} because a newer version (v${d.version}) is already active.`,
+              'STALE_VERSION_ACTIVATION'
+            );
           }
         }
-      }
 
-      const completed: DocumentRecord = {
-        ...doc,
-        status: 'COMPLETED',
-        isActive: true,
-        errorMessage: null,
-        pageCount: params.pageCount,
-        chunkCount: params.chunks.length,
-        updatedAt: new Date(),
-      };
-      this.documents.set(params.documentId, completed);
-      return completed;
+        // Remove existing chunks for target doc
+        for (const [cid, c] of this.chunks.entries()) {
+          if (c.documentId === params.documentId) this.chunks.delete(cid);
+        }
+
+        // Insert new chunks
+        for (const chunk of params.chunks) {
+          const id = crypto.randomUUID();
+          this.chunks.set(id, { ...chunk, id, createdAt: new Date() });
+        }
+
+        // Deactivate older versions & prune their chunks
+        for (const [did, d] of this.documents.entries()) {
+          if (
+            d.logicalDocumentId === params.logicalDocumentId &&
+            d.userId === params.userId &&
+            did !== params.documentId
+          ) {
+            this.documents.set(did, { ...d, isActive: false, chunkCount: 0, updatedAt: new Date() });
+            for (const [cid, c] of this.chunks.entries()) {
+              if (c.documentId === did) this.chunks.delete(cid);
+            }
+          }
+        }
+
+        const completed: DocumentRecord = {
+          ...doc,
+          status: 'COMPLETED',
+          isActive: true,
+          errorMessage: null,
+          pageCount: params.pageCount,
+          chunkCount: params.chunks.length,
+          updatedAt: new Date(),
+        };
+        this.documents.set(params.documentId, completed);
+        return completed;
+      });
     },
     deleteLogicalDocumentForUser: async (logicalDocumentId, userId) => {
       const storagePaths: string[] = [];
@@ -379,7 +469,13 @@ export class InMemoryTestDatabase {
       for (const chunk of this.chunks.values()) {
         if (chunk.userId !== params.userId) continue;
         const doc = this.documents.get(chunk.documentId);
-        if (!doc || doc.userId !== params.userId || !doc.isActive || doc.status !== 'COMPLETED') {
+        if (
+          !doc ||
+          doc.userId !== params.userId ||
+          !doc.isActive ||
+          doc.status !== 'COMPLETED' ||
+          chunk.documentVersion !== doc.version
+        ) {
           continue;
         }
         if (

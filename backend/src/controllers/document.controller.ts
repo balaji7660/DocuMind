@@ -2,12 +2,25 @@ import type { NextFunction, Request, Response } from 'express';
 import type { DocumentService } from '../services/document.service.js';
 import { BadRequestError, UnauthorizedError } from '../utils/errors.js';
 import {
+  checkFilenameQuerySchema,
   listDocumentsQuerySchema,
+  uploadDocumentOptionsSchema,
   uuidParamSchema,
 } from '../validators/document.validator.js';
 
 export class DocumentController {
   constructor(private readonly documentService: DocumentService) {}
+
+  checkFilename = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) throw new UnauthorizedError();
+      const { filename } = checkFilenameQuerySchema.parse(req.query);
+      const result = await this.documentService.checkFilenameMatch(req.user.id, filename);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  };
 
   upload = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -16,14 +29,23 @@ export class DocumentController {
         throw new BadRequestError('Please attach a PDF file under the "file" field.', 'FILE_REQUIRED');
       }
 
-      const document = await this.documentService.uploadDocument(req.user.id, {
-        originalname: req.file.originalname,
-        mimetype: req.file.mimetype,
-        size: req.file.size,
-        buffer: req.file.buffer,
+      const options = uploadDocumentOptionsSchema.parse({
+        onConflict: req.body?.onConflict ?? req.query?.onConflict,
+        replaceDocumentId: req.body?.replaceDocumentId ?? req.query?.replaceDocumentId,
       });
 
-      res.status(201).json({ document });
+      const result = await this.documentService.uploadDocumentWithOptions(
+        req.user.id,
+        {
+          originalname: req.file.originalname,
+          mimetype: req.file.mimetype,
+          size: req.file.size,
+          buffer: req.file.buffer,
+        },
+        options
+      );
+
+      res.status(201).json(result);
     } catch (error) {
       next(error);
     }

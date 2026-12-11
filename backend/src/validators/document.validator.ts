@@ -4,6 +4,17 @@ export const uuidParamSchema = z.object({
   id: z.string().uuid('Invalid resource ID format'),
 });
 
+export const checkFilenameQuerySchema = z.object({
+  filename: z.string().trim().min(1, 'Filename is required').max(255),
+});
+
+export const uploadDocumentOptionsSchema = z.object({
+  onConflict: z.enum(['create_new', 'replace', 'reject']).default('create_new'),
+  replaceDocumentId: z.string().uuid('Invalid replaceDocumentId format').optional(),
+});
+
+export type UploadDocumentOptions = z.infer<typeof uploadDocumentOptionsSchema>;
+
 export const listDocumentsQuerySchema = z.object({
   search: z.string().trim().max(200).optional(),
   status: z.enum(['UPLOADED', 'PROCESSING', 'COMPLETED', 'FAILED']).optional(),

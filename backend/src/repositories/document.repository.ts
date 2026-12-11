@@ -8,6 +8,7 @@ import type {
   DocumentStatus,
 } from '../types/index.js';
 import type { ListDocumentsQuery } from '../validators/document.validator.js';
+import { ConflictError, NotFoundError } from '../utils/errors.js';
 import type { CreateDocumentInput, DocumentRepository } from './interfaces.js';
 
 function formatVectorLiteral(values: number[]): string {
@@ -36,6 +37,60 @@ export class PrismaDocumentRepository implements DocumentRepository {
     });
   }
 
+  async createNextVersionAtomically(
+    data: Omit<CreateDocumentInput, 'version' | 'isActive'>
+  ): Promise<DocumentRecord> {
+    return prisma.$transaction(
+      async (tx) => {
+        // Serialize all version creations/activations on this logical document
+        await tx.$executeRaw`
+          SELECT pg_advisory_xact_lock(hashtext(${`documind_ver:${data.logicalDocumentId}`}))
+        `;
+
+        const inFlight = await tx.document.findFirst({
+          where: {
+            logicalDocumentId: data.logicalDocumentId,
+            userId: data.userId,
+            status: { in: ['UPLOADED', 'PROCESSING'] },
+          },
+          select: { id: true, version: true, status: true },
+        });
+
+        if (inFlight) {
+          throw new ConflictError(
+            `Version v${inFlight.version} of this document is currently being processed. Please wait for it to finish before uploading another replacement.`,
+            'REPLACEMENT_IN_PROGRESS'
+          );
+        }
+
+        const agg = await tx.document.aggregate({
+          where: {
+            logicalDocumentId: data.logicalDocumentId,
+            userId: data.userId,
+          },
+          _max: { version: true },
+        });
+
+        const nextVersion = (agg._max.version ?? 0) + 1;
+
+        return tx.document.create({
+          data: {
+            userId: data.userId,
+            logicalDocumentId: data.logicalDocumentId,
+            filename: data.filename,
+            version: nextVersion,
+            isActive: false,
+            status: data.status,
+            storagePath: data.storagePath,
+            fileSize: data.fileSize,
+            mimeType: data.mimeType,
+          },
+        });
+      },
+      { maxWait: 10000, timeout: 30000 }
+    );
+  }
+
   async findByIdForUser(id: string, userId: string): Promise<DocumentRecord | null> {
     return prisma.document.findFirst({
       where: { id, userId },
@@ -50,6 +105,21 @@ export class PrismaDocumentRepository implements DocumentRepository {
       where: { logicalDocumentId, userId },
       orderBy: { version: 'desc' },
     });
+  }
+
+  async findExistingByFilenameForUser(
+    filename: string,
+    userId: string
+  ): Promise<DocumentRecord | null> {
+    const matches = await prisma.document.findMany({
+      where: {
+        userId,
+        filename: { equals: filename, mode: 'insensitive' },
+      },
+      orderBy: [{ isActive: 'desc' }, { version: 'desc' }, { createdAt: 'desc' }],
+      take: 1,
+    });
+    return matches[0] ?? null;
   }
 
   async getLatestVersionNumber(logicalDocumentId: string, userId: string): Promise<number> {
@@ -209,6 +279,42 @@ export class PrismaDocumentRepository implements DocumentRepository {
   }): Promise<DocumentRecord> {
     return prisma.$transaction(
       async (tx) => {
+        // 0. Serialize version transitions for this logical document
+        await tx.$executeRaw`
+          SELECT pg_advisory_xact_lock(hashtext(${`documind_ver:${params.logicalDocumentId}`}))
+        `;
+
+        const targetDoc = await tx.document.findFirst({
+          where: {
+            id: params.documentId,
+            logicalDocumentId: params.logicalDocumentId,
+            userId: params.userId,
+          },
+        });
+
+        if (!targetDoc) {
+          throw new NotFoundError('Target document version no longer exists.');
+        }
+
+        // Monotonic version fence: never allow an older version to overwrite an already-active newer version
+        const newerActive = await tx.document.findFirst({
+          where: {
+            logicalDocumentId: params.logicalDocumentId,
+            userId: params.userId,
+            isActive: true,
+            status: 'COMPLETED',
+            version: { gt: targetDoc.version },
+          },
+          select: { id: true, version: true },
+        });
+
+        if (newerActive) {
+          throw new ConflictError(
+            `Cannot activate v${targetDoc.version} because a newer version (v${newerActive.version}) is already active.`,
+            'STALE_VERSION_ACTIVATION'
+          );
+        }
+
         // 1. Delete any stale chunks for the target document (e.g., on retry)
         await tx.$executeRaw`
           DELETE FROM document_chunks
@@ -245,7 +351,7 @@ export class PrismaDocumentRepository implements DocumentRepository {
           `;
         }
 
-        // 3. Find older versions of the same logical document
+        // 3. Find other versions of the same logical document
         const olderVersions = await tx.document.findMany({
           where: {
             logicalDocumentId: params.logicalDocumentId,
@@ -258,10 +364,10 @@ export class PrismaDocumentRepository implements DocumentRepository {
         if (olderVersions.length > 0) {
           const olderIds = olderVersions.map((v) => v.id);
 
-          // Deactivate older versions
+          // Deactivate prior versions first (satisfies partial unique index WHERE is_active = true)
           await tx.document.updateMany({
             where: { id: { in: olderIds }, userId: params.userId },
-            data: { isActive: false },
+            data: { isActive: false, chunkCount: 0 },
           });
 
           // Clean up obsolete chunks and embeddings so older versions can never be retrieved

@@ -11,6 +11,7 @@ export function createDocumentRoutes(
 
   router.use(requireAuth);
 
+  router.get('/check-filename', controller.checkFilename);
   router.post(
     '/upload',
     uploadRateLimiter,
@@ -23,6 +24,12 @@ export function createDocumentRoutes(
   router.delete('/:id', controller.delete);
   router.post(
     '/:id/versions',
+    uploadRateLimiter,
+    pdfUploadMiddleware.single('file'),
+    controller.uploadVersion
+  );
+  router.post(
+    '/:id/replace',
     uploadRateLimiter,
     pdfUploadMiddleware.single('file'),
     controller.uploadVersion

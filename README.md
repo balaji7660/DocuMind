@@ -35,7 +35,10 @@ DocuMind solves this by combining:
   - Relevance threshold gating with honest fallback responses when no supporting evidence exists.
   - Prompt-injection defenses wrapping document chunks in untrusted `<DOCUMENT_EXCERPT>` delimiters.
   - Expandable citation cards displaying document name, version, page number, similarity match, and supporting excerpt.
-- **Version Management**: Uploading v2 processes into an inactive state and swaps atomically on completion while pruning obsolete v1 chunks. If v3 fails processing, v2 stays active and queryable.
+- **Version Management & Atomic Replacement**:
+  - Automatic duplicate-filename detection (`GET /api/documents/check-filename`) in the upload dropzone prompts users to **Replace Document (`vN+1`)** or upload a separate copy, alongside explicit **Replace Document** actions in the documents table and document detail view (`POST /api/documents/:id/replace`, `POST /api/documents/:id/versions`, or `POST /api/documents/upload` with `onConflict=replace`).
+  - Serialized per-document transitions via PostgreSQL advisory locks (`pg_advisory_xact_lock`), a partial unique index (`WHERE is_active = true`), and monotonic version fencing prevent duplicate concurrent replacements (`409 REPLACEMENT_IN_PROGRESS`) and stale version rollbacks (`409 SUPERSEDED_VERSION`).
+  - New versions process in an inactive state and activate atomically in a single PostgreSQL transaction that deactivates prior versions and deletes obsolete chunks and `pgvector` embeddings; if processing fails, the previous active version remains completely intact.
 - **Complete Deletion**: Permanently deletes all versions, chunks, embeddings, metadata (in a PostgreSQL transaction), and stored PDF files on disk.
 
 ---
@@ -62,8 +65,8 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), [RAG_ARCHITECTURE.md](./RAG_
 
 - **`users`**: `id`, `name`, `email` (unique), `password_hash`, `created_at`, `updated_at`
 - **`documents`**: `id`, `user_id` (FK), `logical_document_id`, `filename`, `version`, `is_active`, `status` (`UPLOADED` | `PROCESSING` | `COMPLETED` | `FAILED`), `error_message`, `page_count`, `chunk_count`, `storage_path`, `file_size`, `mime_type`, `created_at`, `updated_at`
-  - Unique constraint on `(logical_document_id, version)`
-  - Indexes on `(user_id, is_active, status)` and `(user_id, logical_document_id)`
+  - Unique constraint on `(logical_document_id, version)` and partial unique index `documents_logical_document_id_active_unique` on `(logical_document_id) WHERE (is_active = true)`
+  - Indexes on `(user_id, is_active, status)`, `(user_id, logical_document_id)`, and `(user_id, LOWER(filename))`
 - **`document_chunks`**: `id`, `user_id` (FK), `document_id` (FK), `document_version`, `page_number`, `chunk_index`, `content`, `token_count`, `embedding` (`vector(768)`), `created_at`
   - HNSW vector index: `USING hnsw ("embedding" vector_cosine_ops) WITH (m = 16, ef_construction = 64)`
 - **`conversations`**: `id`, `user_id` (FK), `title`, `created_at`, `updated_at`
@@ -162,12 +165,33 @@ npm run dev:frontend
 
 ---
 
+## Document Version Replacement Workflow
+
+When you upload an updated revision of an existing PDF, DocuMind guarantees that future answers and citations come **exclusively** from the newly activated version:
+
+1. **Automatic Filename Detection (UI & API)**:
+   - Dropping a PDF into **Upload Documents** calls `GET /api/documents/check-filename?filename=<name>` (scoped strictly to the authenticated user).
+   - If a matching document already exists (e.g., `v1`), the upload queue displays an **Existing Document Detected** prompt offering **Replace Document (`v2`)** (recommended) or **Keep Both (Upload Separate Copy)**.
+   - You can also trigger replacement directly from **My Documents** or a document's detail page via **Replace Document (`vN+1`)** (`POST /api/documents/:id/replace` or `POST /api/documents/:id/versions`), or programmatically via `POST /api/documents/upload` with form/query field `onConflict=replace` (or `onConflict=reject` to enforce a `409 DUPLICATE_DOCUMENT_FILENAME` confirmation gate).
+2. **Inactive Ingestion & Fresh Embeddings**:
+   - The candidate version is created with `is_active = false` and `status = 'UPLOADED'` under a PostgreSQL transaction-scoped advisory lock (`pg_advisory_xact_lock`). Duplicate simultaneous replacements on the same logical document are rejected cleanly with `409 REPLACEMENT_IN_PROGRESS`.
+   - Page-level text is extracted fresh and embedded using `gemini-embedding-001` (`768` dimensions), tagging every chunk with `document_version = N+1`.
+3. **Atomic Transactional Cutover & Old-Chunk Pruning**:
+   - Inside a single PostgreSQL transaction (`activateVersionAtomically`), DocuMind inserts the new `vN+1` chunks/vectors, marks prior versions `is_active = false` (`chunk_count = 0`), **deletes all obsolete chunks and `pgvector` embeddings from prior versions**, and marks `vN+1` `is_active = true, status = 'COMPLETED'`.
+   - If extraction or embedding fails, `vN+1` is marked `FAILED` (`is_active = false`) with `0` active chunks, while `vN` stays active and queryable without interruption.
+4. **Strict Active-Version Retrieval & Citations**:
+   - Every `pgvector` similarity query filters `d.user_id = $userId AND d.is_active = true AND d.status = 'COMPLETED' AND dc.document_version = d.version`. Even if a client passes a superseded `documentId` in `documentIds`, `RagService` resolves its `logicalDocumentId` to the active version, and every citation badge displays both `v{version}` and `Page {pageNumber}`.
+
+See [DOCUMENT_VERSIONING_REPORT.md](./DOCUMENT_VERSIONING_REPORT.md) for full implementation and verification details.
+
+---
+
 ## Running Tests & Verification
 
-The automated test suite (`Vitest` + `Supertest` + real `pdf-lib` PDFs) covers authentication, CSRF protection, PDF validation & extraction, chunking overlap, RAG retrieval & citations, prompt-injection wrapping, multi-user isolation (User A vs User B), versioning atomicity, and complete deletion:
+The automated test suite (`Vitest` + `Supertest` + real PostgreSQL/`pgvector` + real `pdf-lib` PDFs) covers authentication, CSRF protection, PDF validation & extraction, chunking overlap, RAG retrieval & citations, prompt-injection wrapping, multi-user isolation (User A vs User B), real PostgreSQL + `pgvector` version replacement & concurrency, and complete deletion:
 
 ```bash
-# Run all 58 backend tests across 9 Vitest + Supertest suites
+# Run all 60 backend tests across 10 Vitest + Supertest suites
 npm --prefix backend test
 
 # Typecheck both workspaces

@@ -236,10 +236,12 @@ export function DocumentTable({
                       <button
                         type="button"
                         onClick={() => onUploadVersion(doc)}
-                        className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-indigo-600"
-                        title="Upload new version"
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-indigo-50 hover:text-indigo-700"
+                        title="Replace document with a newer version"
+                        aria-label={`Replace ${doc.filename} with a newer version`}
                       >
-                        <GitBranch className="h-4 w-4" />
+                        <GitBranch className="h-3.5 w-3.5" />
+                        <span className="hidden xl:inline">Replace</span>
                       </button>
                       <button
                         type="button"
