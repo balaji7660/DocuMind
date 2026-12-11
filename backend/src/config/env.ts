@@ -66,9 +66,9 @@ const resolvedCookieSecure =
     ? parsed.data.COOKIE_SECURE
     : parsed.data.NODE_ENV === 'production';
 
-const cookieSameSite: 'lax' | 'none' | 'strict' =
-  parsed.data.COOKIE_SAME_SITE ??
-  (parsed.data.NODE_ENV === 'production' && resolvedCookieSecure ? 'none' : 'lax');
+// Retain SameSite=Lax by default for first-party / same-origin proxied deployments.
+// Override with COOKIE_SAME_SITE=none only when deliberately calling cross-site without a proxy.
+const cookieSameSite: 'lax' | 'none' | 'strict' = parsed.data.COOKIE_SAME_SITE ?? 'lax';
 
 // Browsers reject SameSite=None without Secure; enforce Secure whenever SameSite=None
 const cookieSecure = cookieSameSite === 'none' ? true : resolvedCookieSecure;

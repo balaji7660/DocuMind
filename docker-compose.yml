@@ -61,7 +61,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+        BACKEND_ORIGIN: http://backend:4000
     container_name: documind-frontend
     restart: unless-stopped
     depends_on:
@@ -69,7 +69,7 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      BACKEND_ORIGIN: http://backend:4000
     ports:
       - "3000:3000"
 

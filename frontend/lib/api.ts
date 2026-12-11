@@ -8,7 +8,10 @@ import type {
   User,
 } from '@/types';
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+// All browser API calls use relative same-origin `/api/...` paths so authentication
+// cookies (`documind_session`, `documind_csrf`) remain strictly first-party (`SameSite=Lax`)
+// and Next.js proxies `/api/:path*` server-side to `BACKEND_ORIGIN`.
+const API_BASE = '';
 
 let inMemoryCsrfToken: string | null = null;
 
@@ -56,6 +59,7 @@ async function ensureCsrfToken(forceRefresh = false): Promise<string | null> {
     const res = await fetch(`${API_BASE}/api/auth/csrf`, {
       method: 'GET',
       credentials: 'include',
+      cache: 'no-store',
     });
     if (res.ok) {
       const data = (await res.json()) as { csrfToken?: string };
@@ -96,6 +100,7 @@ async function request<T>(
       method,
       headers,
       credentials: 'include',
+      cache: 'no-store',
     });
   } catch {
     throw new ApiError(
@@ -231,6 +236,7 @@ export const api = {
         const res = await fetch(`${API_BASE}/api/health`, {
           method: 'GET',
           credentials: 'include',
+          cache: 'no-store',
         });
         const contentType = res.headers.get('content-type') || '';
         if (!contentType.includes('application/json')) return null;
@@ -299,6 +305,7 @@ export const api = {
         response = await fetch(`${API_BASE}/api/documents/${id}/file`, {
           method: 'GET',
           credentials: 'include',
+          cache: 'no-store',
         });
       } catch {
         throw new ApiError(

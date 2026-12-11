@@ -55,9 +55,7 @@ export function createApp(deps: AppDependencies = {}): Express {
 
   app.use(
     helmet({
-      // Cross-origin API (e.g. Vercel frontend -> Railway API) requires cross-origin CORP;
-      // origin access remains strictly enforced by CORS allowlist + HttpOnly JWT + CSRF.
-      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      crossOriginResourcePolicy: { policy: 'same-site' },
       referrerPolicy: { policy: 'no-referrer' },
     })
   );
