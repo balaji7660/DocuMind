@@ -46,17 +46,17 @@ DocuMind solves this by combining:
 | --- | --- |
 | **Frontend** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Lucide React |
 | **Backend** | Node.js 22+, Express.js, TypeScript, Zod, Multer, Helmet, `express-rate-limit` |
-| **Database** | PostgreSQL 16, `pgvector` (HNSW cosine index), Prisma ORM |
-| **AI & RAG** | Google Gemini API via official `@google/genai` SDK (`gemini-2.5-flash` + `gemini-embedding-001`) |
+| **Database** | PostgreSQL 14+ (tested on 14.19 & Docker `pg16`), `pgvector` (HNSW cosine index), Prisma ORM |
+| **AI & RAG** | Google Gemini API via official `@google/genai` SDK (`gemini-3.5-flash-lite` + `gemini-embedding-001`) |
 | **PDF Processing** | `pdfjs-dist` (legacy Node.js build with coordinate-based line & table reconstruction) |
-| **Testing** | Vitest, Supertest, `pdf-lib` (programmatic real PDF generation for integration tests) |
+| **Testing** | Vitest, Supertest, Playwright, `pdf-lib` (programmatic real PDF generation for integration tests) |
 | **Deployment** | Docker, Docker Compose (`pgvector/pgvector:pg16` + multi-stage Node containers) |
 
 ---
 
 ## Architecture & Database Design
 
-See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the full architecture diagram, RAG pipeline breakdown, and REST API reference.
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), [RAG_ARCHITECTURE.md](./RAG_ARCHITECTURE.md), and [SECURITY_AUDIT.md](./SECURITY_AUDIT.md) for the full architecture diagram, RAG pipeline & citation design, security controls, and REST API reference.
 
 ### Relational & Vector Schema (`backend/prisma/schema.prisma`)
 
@@ -111,19 +111,26 @@ Verify health: `curl http://localhost:4000/api/health`
 
 ### Prerequisites
 - Node.js 20+ (tested on Node.js 24)
-- PostgreSQL 15/16 with the `pgvector` extension installed
+- PostgreSQL 14+ with the official `pgvector` extension installed
 
 ### 1. Environment Setup
 
 ```bash
-cp .env.example .env
+cp .env.example backend/.env
 ```
 
-Configure `DATABASE_URL`, `JWT_SECRET`, and `GEMINI_API_KEY` in `.env` (and optionally copy to `backend/.env`). Create `frontend/.env.local`:
+Required environment variables (never commit real secrets):
 
-```env
-NEXT_PUBLIC_API_URL=http://localhost:4000
-```
+| Variable | Description | Example / Default |
+| --- | --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string (`documind` database with `pgvector`) | `postgresql://documind:<PASSWORD>@localhost:5432/documind?schema=public` |
+| `JWT_SECRET` | Random secret (at least 32 chars) for signing HTTP-only JWT cookies | Generate with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
+| `GEMINI_API_KEY` | Google Gemini API key (backend-only, never exposed to frontend) | Obtained from Google AI Studio |
+| `GEMINI_CHAT_MODEL` | Gemini text generation model available on your account | `gemini-3.5-flash-lite` |
+| `GEMINI_EMBEDDING_MODEL` | Gemini embedding model | `gemini-embedding-001` |
+| `EMBEDDING_DIMENSIONS` | Vector dimensions stored in `pgvector` | `768` |
+| `FRONTEND_URL` | Allowed CORS origin for the Next.js frontend | `http://localhost:3000` |
+| `NEXT_PUBLIC_API_URL` | Frontend-to-backend API base URL (optional in `frontend/.env.local`) | `http://localhost:4000` |
 
 ### 2. Install Dependencies
 
@@ -134,7 +141,7 @@ npm --prefix frontend install
 
 ### 3. Database Setup & Migrations
 
-Ensure your PostgreSQL database exists and supports `pgvector`, then run:
+Ensure the `documind` PostgreSQL database exists and enable `pgvector` as an administrator (`CREATE EXTENSION IF NOT EXISTS vector;`), then run:
 
 ```bash
 npm --prefix backend run prisma:generate
@@ -160,7 +167,7 @@ npm run dev:frontend
 The automated test suite (`Vitest` + `Supertest` + real `pdf-lib` PDFs) covers authentication, CSRF protection, PDF validation & extraction, chunking overlap, RAG retrieval & citations, prompt-injection wrapping, multi-user isolation (User A vs User B), versioning atomicity, and complete deletion:
 
 ```bash
-# Run all 19 backend tests
+# Run all 58 backend tests across 9 Vitest + Supertest suites
 npm --prefix backend test
 
 # Typecheck both workspaces

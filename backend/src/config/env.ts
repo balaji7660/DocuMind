@@ -26,7 +26,7 @@ const envSchema = z.object({
     .transform((v) => (v === undefined ? undefined : v === 'true')),
 
   GEMINI_API_KEY: z.string().default(''),
-  GEMINI_CHAT_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_CHAT_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().min(64).max(3072).default(768),
   GEMINI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(3000).max(120000).default(30000),

@@ -4,30 +4,45 @@ frontend/node_modules/
 backend/node_modules/
 
 # Next.js build outputs
+.next/
 frontend/.next/
 frontend/out/
 frontend/next-env.d.ts
 
 # Backend build outputs
+dist/
 backend/dist/
 backend/storage/
 backend/uploads/
 
-# Environment files
+# Environment files (keep .env.example only)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 backend/.env
+backend/.env.*
 frontend/.env
-frontend/.env.local
+frontend/.env.*
 
-# Logs & Coverage
+# Logs, temporary files & coverage
 *.log
+*.tmp
+*.temp
+tmp/
 *.tsbuildinfo
 npm-debug.log*
 coverage/
 playwright-report/
 test-results/
+
+# Local database files & backups
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.bak
+*.sql.gz
+pgdata/
 
 # OS / Editor
 .DS_Store
